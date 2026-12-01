@@ -1,0 +1,6 @@
+{
+  "name": "AGENTOPS Evaluation Hub",
+  "description": "Dual-round AI agent hackathon evaluation, partition management, shortlisting, and combined leaderboard workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
