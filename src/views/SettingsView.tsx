@@ -29,7 +29,6 @@ export function SettingsView() {
     createProblemStatement,
     updateProblemStatement,
     deleteProblemStatement,
-    seedOfficialProblems,
     allocationHistory,
     auditLogs,
     seedSampleEventData,
@@ -246,25 +245,14 @@ export function SettingsView() {
                 Unique codes (AP-01, AP-02...) are generated atomically. Assign chits to teams from Teams &amp; Chits.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={openCreateProblem}
-                className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Problem Statement</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void seedOfficialProblems()}
-                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
-                title="Load the 15 official event topics (P-001 to P-015). Already-existing codes are skipped."
-              >
-                <Database className="w-4 h-4" />
-                <span>Load 15 Official Topics</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={openCreateProblem}
+              className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Problem Statement</span>
+            </button>
           </div>
 
           {problemStatements.length === 0 ? (

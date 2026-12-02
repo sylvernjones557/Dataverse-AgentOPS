@@ -43,7 +43,6 @@ import {
   SAMPLE_PROBLEMS,
   SAMPLE_TEAMS,
 } from '../data/defaults';
-import { OFFICIAL_PROBLEMS } from '../data/officialProblems';
 import {
   OperationType,
   auth,
@@ -173,7 +172,6 @@ interface EvaluationContextValue {
     updates: { title: string; domain: string; description: string }
   ) => Promise<void>;
   deleteProblemStatement: (code: string) => Promise<void>;
-  seedOfficialProblems: () => Promise<void>;
   assignProblemToTeam: (input: {
     teamId: string;
     problemCode: string;
@@ -1317,38 +1315,6 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     },
     [problemStatements, teams, showToast]
   );
-
-  const seedOfficialProblems = useCallback(async () => {
-    const existingCodes = new Set(problemStatements.map((p) => p.code));
-    const missing = OFFICIAL_PROBLEMS.filter((p) => !existingCodes.has(p.code));
-    if (missing.length === 0) {
-      showToast('All 15 official problem statements are already present.', 'info');
-      return;
-    }
-    const activeEmails = activeJudges
-      .filter((j) => j.email.trim().length > 0)
-      .map((j) => j.email.trim().toLowerCase());
-    try {
-      const batch = writeBatch(db);
-      for (const p of missing) {
-        batch.set(doc(db, 'problemStatements', p.code), {
-          code: p.code,
-          title: p.title,
-          domain: 'Official Challenge',
-          description: `Task: ${p.task}\n\nMust Handle: ${p.mustHandle}\n\nRules: ${p.rules}`,
-          assignedTeamId: '',
-          assignedTeamIds: [],
-          allowedJudgeEmails: activeEmails,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-      showToast(`Added ${missing.length} official problem statement(s)`, 'success');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'problemStatements');
-    }
-  }, [problemStatements, activeJudges, showToast]);
 
   const assignProblemToTeam = useCallback(
     async (input: {
@@ -2507,7 +2473,6 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,
-      seedOfficialProblems,
       assignProblemToTeam,
       updateJudgeAccount,
       addAdminUser,
@@ -2576,7 +2541,6 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,
-      seedOfficialProblems,
       assignProblemToTeam,
       updateJudgeAccount,
       addAdminUser,
