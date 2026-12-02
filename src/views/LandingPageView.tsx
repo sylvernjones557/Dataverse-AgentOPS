@@ -1621,33 +1621,44 @@ export function LandingPageView() {
                           return (
                             <motion.article
                               key={team.teamId}
-                              initial={{ opacity: 0, y: 8 }}
-                              animate={{ opacity: 1, y: 0 }}
+                              initial={{ opacity: 0, y: 14, scale: 0.97 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                              whileHover={{ y: -5, scale: 1.015 }}
                               transition={{
-                                duration: 0.35,
-                                delay: Math.min(idx * 0.03, 0.24),
+                                duration: 0.42,
+                                delay: Math.min(idx * 0.035, 0.28),
                                 ease: EASE_EDITORIAL,
                               }}
-                              className="snap-start shrink-0 w-[250px] sm:w-[270px] lg:w-[285px] group border border-white/[0.10] bg-white/[0.02] hover:bg-white/[0.06] hover:border-white/[0.32] backdrop-blur-[2px] p-5 flex flex-col justify-between gap-5 transition-colors duration-200"
+                              className="snap-start shrink-0 w-[250px] sm:w-[270px] lg:w-[285px] group relative overflow-hidden rounded-[16px] border border-white/[0.09] bg-gradient-to-br from-white/[0.055] via-white/[0.02] to-transparent backdrop-blur-md p-5 flex flex-col justify-between gap-6 shadow-[0_8px_30px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] duration-300 hover:border-[#818CF8]/50 hover:shadow-[0_18px_50px_rgba(99,102,241,0.18)]"
                             >
-                              <div className="flex items-center justify-between gap-3">
+                              <span className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-[#818CF8]/10 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                              <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent opacity-60" />
+                              <div className="relative flex items-start justify-between gap-3">
                                 <div
-                                  className={`w-11 h-11 border flex items-center justify-center font-mono text-[13.5px] font-medium tracking-tight shrink-0 ${avatarTone}`}
+                                  className={`relative w-12 h-12 rounded-[12px] border flex items-center justify-center font-mono text-[14px] font-semibold tracking-tight shrink-0 transition-transform duration-500 group-hover:scale-105 ${avatarTone}`}
                                   aria-hidden="true"
                                 >
                                   {team.initials}
+                                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#30D158] border-2 border-[#0B0B0D]" />
                                 </div>
-                                <span className="font-mono text-[11px] font-medium text-[#A5B4FC] tabular-nums border border-white/[0.10] bg-black/50 px-2.5 py-1">
+                                <span className="font-mono text-[10.5px] font-medium text-[#A5B4FC] tabular-nums rounded-[6px] border border-[#818CF8]/25 bg-[#818CF8]/10 px-2.5 py-1 tracking-wide">
                                   {team.teamId}
                                 </span>
                               </div>
-                              <div className="min-w-0 pt-3 border-t border-white/[0.07]">
-                                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">
-                                  REGISTERED SQUAD
+                              <div className="relative min-w-0 pt-4 border-t border-white/[0.07]">
+                                <p className="font-mono text-[9.5px] uppercase tracking-[0.18em] text-white/40">
+                                  Registered Squad
                                 </p>
-                                <h3 className="text-[16px] font-medium text-white truncate tracking-[-0.015em] mt-1">
+                                <h3 className="text-[17px] font-medium leading-snug text-white truncate tracking-[-0.015em] mt-1.5 transition-colors duration-300 group-hover:text-[#C7D2FE]">
                                   {team.name}
                                 </h3>
+                                <div className="mt-3 flex items-center gap-2">
+                                  <span className="h-[3px] w-8 rounded-full bg-[#818CF8]/70 transition-all duration-500 group-hover:w-14" />
+                                  <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/30">
+                                    {team.registrationStatus}
+                                  </span>
+                                </div>
                               </div>
                             </motion.article>
                           );
@@ -1681,25 +1692,40 @@ export function LandingPageView() {
                       {activePublicTeams.map((team, idx) => {
                         const avatarTone = AVATAR_STYLES[idx % AVATAR_STYLES.length];
                         return (
-                          <article
+                          <motion.article
                             key={team.teamId}
-                            className="group border border-white/[0.10] bg-white/[0.02] hover:bg-white/[0.06] hover:border-white/[0.32] p-4 flex items-center gap-3.5 transition-all duration-150 hover:-translate-y-0.5"
+                            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                            whileHover={{ y: -4, scale: 1.01 }}
+                            transition={{
+                              duration: 0.4,
+                              delay: Math.min(idx * 0.025, 0.2),
+                              ease: EASE_EDITORIAL,
+                            }}
+                            className="group relative overflow-hidden rounded-[14px] border border-white/[0.08] bg-gradient-to-br from-white/[0.05] via-white/[0.02] to-transparent backdrop-blur-md p-4 flex items-center gap-3.5 shadow-[0_6px_24px_rgba(0,0,0,0.3)] transition-[border-color,box-shadow] duration-300 hover:border-[#818CF8]/45 hover:shadow-[0_12px_34px_rgba(99,102,241,0.15)]"
                           >
+                            <span className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[#818CF8]/10 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                            <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent opacity-60" />
                             <div
-                              className={`w-10 h-10 border flex items-center justify-center font-mono text-[13px] font-medium tracking-tight shrink-0 ${avatarTone}`}
+                              className={`relative w-11 h-11 rounded-[11px] border flex items-center justify-center font-mono text-[13px] font-semibold tracking-tight shrink-0 transition-transform duration-500 group-hover:scale-105 ${avatarTone}`}
                               aria-hidden="true"
                             >
                               {team.initials}
+                              <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#30D158] border-2 border-[#0B0B0D]" />
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-mono text-[11.5px] font-medium text-[#A5B4FC] tabular-nums">
+                            <div className="relative min-w-0">
+                              <p className="font-mono text-[11px] font-medium text-[#A5B4FC] tabular-nums tracking-wide">
                                 {team.teamId}
                               </p>
-                              <h3 className="text-[14.5px] font-medium text-white truncate tracking-[-0.01em] mt-0.5">
+                              <h3 className="text-[15px] font-medium text-white truncate tracking-[-0.01em] mt-0.5 transition-colors duration-300 group-hover:text-[#C7D2FE]">
                                 {team.name}
                               </h3>
+                              <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/30 mt-1">
+                                {team.registrationStatus}
+                              </p>
                             </div>
-                          </article>
+                          </motion.article>
                         );
                       })}
                     </motion.div>
