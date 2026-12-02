@@ -35,6 +35,7 @@ export function OverviewView() {
     auditLogs,
     navigate,
     publicConfig,
+    setRoundDuration,
     startRound1,
     stopAndResetRound1,
     completeRound1,
@@ -367,7 +368,10 @@ export function OverviewView() {
                         <button
                           key={mins}
                           type="button"
-                          onClick={() => setR1Duration(mins)}
+                          onClick={() => {
+                            setR1Duration(mins);
+                            void setRoundDuration('round1', mins);
+                          }}
                           className={`py-1 text-[11px] font-mono rounded-[6px] border transition-colors ${
                             r1Duration === mins
                               ? 'bg-white text-black font-semibold border-white'
@@ -378,6 +382,19 @@ export function OverviewView() {
                         </button>
                       ))}
                     </div>
+                    <label className="flex items-center gap-2 text-[11px] text-text-secondary">
+                      <span>Custom:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={360}
+                        value={r1Duration}
+                        onChange={(e) => setR1Duration(Number(e.target.value))}
+                        onBlur={() => void setRoundDuration('round1', r1Duration)}
+                        className="w-20 min-h-8 px-2 rounded-[6px] bg-white/[0.07] border border-white/[0.09] text-[11px] font-mono text-white focus:border-[#0A84FF] focus:outline-none"
+                      />
+                      <span>mins (1–360)</span>
+                    </label>
                   </div>
                 )}
 
@@ -496,7 +513,10 @@ export function OverviewView() {
                         <button
                           key={mins}
                           type="button"
-                          onClick={() => setR2Duration(mins)}
+                          onClick={() => {
+                            setR2Duration(mins);
+                            void setRoundDuration('round2', mins);
+                          }}
                           className={`py-1 text-[11px] font-mono rounded-[6px] border transition-colors ${
                             r2Duration === mins
                               ? 'bg-white text-black font-semibold border-white'
@@ -507,6 +527,19 @@ export function OverviewView() {
                         </button>
                       ))}
                     </div>
+                    <label className="flex items-center gap-2 text-[11px] text-text-secondary">
+                      <span>Custom:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={360}
+                        value={r2Duration}
+                        onChange={(e) => setR2Duration(Number(e.target.value))}
+                        onBlur={() => void setRoundDuration('round2', r2Duration)}
+                        className="w-20 min-h-8 px-2 rounded-[6px] bg-white/[0.07] border border-white/[0.09] text-[11px] font-mono text-white focus:border-[#0A84FF] focus:outline-none"
+                      />
+                      <span>mins (1–360)</span>
+                    </label>
                   </div>
                 )}
 

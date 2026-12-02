@@ -419,7 +419,8 @@ service cloud.firestore {
           'status', 'scores', 'total', 'recommendation', 'remarks', 'updatedAt', 'submittedAt'
         ])
         && isJudgePermittedToEvaluate(incoming());
-      allow delete: if false;
+      // Admin-only cleanup: required when a team is deleted or a round is reset.
+      allow delete: if isAdmin();
     }
 
     match /auditLogs/{logId} {

@@ -141,6 +141,7 @@ interface EvaluationContextValue {
 
   // Admin actions
   updatePublicEventConfig: (updates: Partial<EventPublicConfig>) => Promise<void>;
+  setRoundDuration: (round: 'round1' | 'round2', minutes: number) => Promise<void>;
   registerTeam: (input: {
     name: string;
     collegeName: string;
@@ -982,6 +983,25 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     [publicConfig, showToast]
   );
 
+  const setRoundDuration = useCallback(
+    async (round: 'round1' | 'round2', minutes: number) => {
+      const clean = Math.min(360, Math.max(1, Math.round(minutes)));
+      try {
+        await updateDoc(doc(db, 'eventConfig', 'public'), {
+          [round === 'round1' ? 'round1DurationMinutes' : 'round2DurationMinutes']: clean,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          `${round === 'round1' ? 'Round 1' : 'Round 2'} time allowance set to ${clean} min`,
+          'success'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, 'eventConfig/public');
+      }
+    },
+    [showToast]
+  );
+
   const registerTeam = useCallback(
     async (input: {
       name: string;
@@ -1010,6 +1030,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             ? (counterSnap.data().nextNumber as number)
             : 1;
           generatedId = `AG-${String(nextNum).padStart(2, '0')}`;
+
+          // Read before any write — Firestore transactions reject reads after writes.
+          let problemExists = false;
+          if (cleanProblemCode) {
+            const probSnap = await tx.get(doc(db, 'problemStatements', cleanProblemCode));
+            problemExists = probSnap.exists();
+          }
 
           const targetPartition =
             eventState.partitionMode === 'enabled' && eventState.partitionCount === 2
@@ -1057,15 +1084,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             updatedAt: serverTimestamp(),
           });
 
-          if (cleanProblemCode) {
-            const probRef = doc(db, 'problemStatements', cleanProblemCode);
-            const probSnap = await tx.get(probRef);
-            if (probSnap.exists()) {
-              tx.update(probRef, {
-                assignedTeamId: generatedId,
-                updatedAt: serverTimestamp(),
-              });
-            }
+          if (cleanProblemCode && problemExists) {
+            tx.update(doc(db, 'problemStatements', cleanProblemCode), {
+              assignedTeamId: generatedId,
+              updatedAt: serverTimestamp(),
+            });
           }
         });
 
@@ -1814,24 +1837,28 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         });
 
         const batch = writeBatch(db);
-        let count = 0;
+        let changes = 0;
         for (const t of teams) {
           if (t.shortlisted) {
             batch.update(doc(db, 'teams', t.id), {
               shortlisted: false,
               updatedAt: serverTimestamp(),
             });
-            count++;
+            changes++;
           }
         }
-        if (count > 0) {
+        for (const ev of evaluations) {
+          batch.delete(doc(db, 'evaluations', ev.id));
+          changes++;
+        }
+        if (changes > 0) {
           await batch.commit();
         }
 
         await writeAuditEntry(
           'stop_reset_round1',
           reason?.trim() || 'Admin stopped and reset Round 1 to initial event state',
-          'All rounds reset to not_started, timer cleared, and event returned to the beginning'
+          'Round data cleared: scores and shortlist removed, timer cleared, both rounds not_started. Teams, problems, judges and settings preserved.'
         );
         setActiveRoundState('round1');
         showToast('Round 1 stopped. Event reset to initial state.', 'info');
@@ -1842,6 +1869,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     [
       eventState,
       teams,
+      evaluations,
       judges,
       partitions,
       syncAllTeamAndProblemPermissions,
@@ -2047,10 +2075,19 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           updatedAt: serverTimestamp(),
         });
 
+        const staleRound2Evals = evaluations.filter((ev) => ev.round === 'round2');
+        if (staleRound2Evals.length > 0) {
+          const batch = writeBatch(db);
+          for (const ev of staleRound2Evals) {
+            batch.delete(doc(db, 'evaluations', ev.id));
+          }
+          await batch.commit();
+        }
+
         await writeAuditEntry(
           'stop_reset_round2',
           reason?.trim() || 'Admin stopped Round 2 and returned to Round 1 ending',
-          'Round 2 stopped, timer cleared, returned to Round 1 Completed state'
+          'Round 2 scores cleared, timer cleared, returned to Round 1 Completed state. Round 1 results and shortlist preserved.'
         );
         setActiveRoundState('round1');
         showToast('Round 2 stopped. Returned to Round 1 Completed.', 'info');
@@ -2060,6 +2097,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     },
     [
       eventState,
+      evaluations,
       judges,
       partitions,
       syncAllTeamAndProblemPermissions,
@@ -2447,6 +2485,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       admins,
       dataReady,
       updatePublicEventConfig,
+      setRoundDuration,
       registerTeam,
       updateTeamDetails,
       deleteTeam,
@@ -2514,6 +2553,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       admins,
       dataReady,
       updatePublicEventConfig,
+      setRoundDuration,
       registerTeam,
       updateTeamDetails,
       deleteTeam,

@@ -288,6 +288,12 @@ export function LandingPageView() {
       ? publicConfig.activeRoundCountdownEndsAtIso
       : undefined;
 
+  // Minutes the admin configured for the round currently running.
+  const roundAllowanceMinutes =
+    publicConfig.round2Status === 'in_progress'
+      ? publicConfig.round2DurationMinutes || 45
+      : publicConfig.round1DurationMinutes || 30;
+
   const countdown = useCountdown(
     publicConfig.eventStartIso,
     publicConfig.eventEndIso,
@@ -956,6 +962,11 @@ export function LandingPageView() {
                 >
                   {displayDate} · {displayTime}
                 </p>
+                {countdown.isRoundActive && (
+                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#A5B4FC]/80 mt-1">
+                    Time allowance · {roundAllowanceMinutes} min
+                  </p>
+                )}
               </div>
 
               <div

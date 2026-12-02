@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Database,
   Eye,
@@ -9,6 +10,7 @@ import {
   KeyRound,
   Pencil,
   Plus,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -20,11 +22,13 @@ export function SettingsView() {
   const {
     publicConfig,
     updatePublicEventConfig,
+    setRoundDuration,
     judges,
     updateJudgeAccount,
     problemStatements,
     createProblemStatement,
     updateProblemStatement,
+    deleteProblemStatement,
     allocationHistory,
     auditLogs,
     seedSampleEventData,
@@ -45,6 +49,12 @@ export function SettingsView() {
   const [venue, setVenue] = useState(publicConfig.venue);
   const [eventStartIso, setEventStartIso] = useState(publicConfig.eventStartIso);
   const [eventEndIso, setEventEndIso] = useState(publicConfig.eventEndIso);
+  const [r1Duration, setR1Duration] = useState(
+    publicConfig.round1DurationMinutes || 30
+  );
+  const [r2Duration, setR2Duration] = useState(
+    publicConfig.round2DurationMinutes || 45
+  );
 
   useEffect(() => {
     setEventTitle(publicConfig.eventTitle);
@@ -55,6 +65,8 @@ export function SettingsView() {
     setVenue(publicConfig.venue);
     setEventStartIso(publicConfig.eventStartIso);
     setEventEndIso(publicConfig.eventEndIso);
+    setR1Duration(publicConfig.round1DurationMinutes || 30);
+    setR2Duration(publicConfig.round2DurationMinutes || 45);
   }, [publicConfig]);
 
   // Judge Editors
@@ -88,6 +100,10 @@ export function SettingsView() {
   const [probDomain, setProbDomain] = useState('');
   const [probDesc, setProbDesc] = useState('');
   const [seeding, setSeeding] = useState(false);
+  const [problemToDelete, setProblemToDelete] = useState<ProblemStatement | null>(
+    null
+  );
+  const [deletingProblem, setDeletingProblem] = useState(false);
 
   const openCreateProblem = () => {
     setEditingProblem(null);
@@ -110,20 +126,43 @@ export function SettingsView() {
       showToast('Problem title is required.', 'warning');
       return;
     }
-    if (editingProblem) {
-      await updateProblemStatement(editingProblem.code, {
-        title: probTitle,
-        domain: probDomain,
-        description: probDesc,
-      });
-    } else {
-      await createProblemStatement({
-        title: probTitle,
-        domain: probDomain,
-        description: probDesc,
-      });
+    try {
+      if (editingProblem) {
+        await updateProblemStatement(editingProblem.code, {
+          title: probTitle,
+          domain: probDomain,
+          description: probDesc,
+        });
+      } else {
+        await createProblemStatement({
+          title: probTitle,
+          domain: probDomain,
+          description: probDesc,
+        });
+      }
+      setProbModalOpen(false);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not save problem statement.',
+        'warning'
+      );
     }
-    setProbModalOpen(false);
+  };
+
+  const handleDeleteProblem = async () => {
+    if (!problemToDelete) return;
+    setDeletingProblem(true);
+    try {
+      await deleteProblemStatement(problemToDelete.code);
+      setProblemToDelete(null);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not delete problem statement.',
+        'warning'
+      );
+    } finally {
+      setDeletingProblem(false);
+    }
   };
 
   return (
@@ -239,14 +278,30 @@ export function SettingsView() {
                           {prob.domain}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openEditProblem(prob)}
-                        className="p-1.5 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
-                        aria-label={`Edit ${prob.code}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditProblem(prob)}
+                          className="p-1.5 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
+                          aria-label={`Edit ${prob.code}`}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(prob.assignedTeamId)}
+                          onClick={() => setProblemToDelete(prob)}
+                          className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10 disabled:opacity-30 disabled:hover:text-text-secondary disabled:hover:bg-transparent"
+                          aria-label={`Delete ${prob.code}`}
+                          title={
+                            prob.assignedTeamId
+                              ? `Assigned to ${prob.assignedTeamId} — unassign before deleting`
+                              : `Delete ${prob.code}`
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <h3 className="text-[16px] font-semibold text-on-surface tracking-[-0.01em]">
                       {prob.title}
@@ -631,6 +686,41 @@ export function SettingsView() {
             </label>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/[0.08]">
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-text-secondary">
+                Round 1 Time Allowance (minutes)
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={360}
+                value={r1Duration}
+                onChange={(e) => setR1Duration(Number(e.target.value))}
+                onBlur={() => void setRoundDuration('round1', r1Duration)}
+                className="min-h-10 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] text-[14px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-text-secondary">
+                Round 2 Time Allowance (minutes)
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={360}
+                value={r2Duration}
+                onChange={(e) => setR2Duration(Number(e.target.value))}
+                onBlur={() => void setRoundDuration('round2', r2Duration)}
+                className="min-h-10 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] text-[14px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
+              />
+            </label>
+          </div>
+          <p className="text-[12px] text-text-secondary">
+            Saved on blur. These values become the live countdown on the public landing page
+            when you start each round from Overview.
+          </p>
+
           <div className="flex justify-end pt-2">
             <button
               type="button"
@@ -805,6 +895,60 @@ export function SettingsView() {
             {editingProblem ? 'Save Changes' : 'Create Statement'}
           </button>
         </div>
+      </AppleModal>
+
+      {/* Delete Problem Statement Confirmation */}
+      <AppleModal
+        open={Boolean(problemToDelete)}
+        onClose={() => setProblemToDelete(null)}
+        maxWidthClass="max-w-md"
+      >
+        {problemToDelete && (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[19px] font-semibold text-on-surface">
+                Delete Problem Statement?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setProblemToDelete(null)}
+                aria-label="Close modal"
+                className="p-2 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-[12px] bg-danger/10 border border-danger/30 p-3 flex items-start gap-2 text-danger text-[12.5px]">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                This permanently deletes{' '}
+                <strong>
+                  {problemToDelete.code} — {problemToDelete.title}
+                </strong>
+                . This cannot be undone.
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setProblemToDelete(null)}
+                className="apple-btn-secondary min-h-10 px-4 rounded-[11px] text-[14px] font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingProblem}
+                onClick={handleDeleteProblem}
+                className="min-h-10 px-5 rounded-[11px] text-[14px] font-semibold bg-danger text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {deletingProblem ? 'Deleting...' : 'Delete Statement'}
+              </button>
+            </div>
+          </>
+        )}
       </AppleModal>
     </main>
   );

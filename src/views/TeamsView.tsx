@@ -33,6 +33,7 @@ export function TeamsView() {
     navigate,
     registerTeam,
     updateTeamDetails,
+    deleteTeam,
     assignProblemToTeam,
     showToast,
   } = useEvaluation();
@@ -53,7 +54,12 @@ export function TeamsView() {
   const [membersInput, setMembersInput] = useState<string[]>(['', '']);
   const [regStatusInput, setRegStatusInput] =
     useState<RegistrationStatus>('Registered');
+  const [problemCodeInput, setProblemCodeInput] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
+
+  // Delete confirmation
+  const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
+  const [deletingTeam, setDeletingTeam] = useState(false);
 
   // Chit Assignment Modal
   const [chitTeam, setChitTeam] = useState<Team | null>(null);
@@ -168,6 +174,7 @@ export function TeamsView() {
     setCollegeNameInput('');
     setMembersInput(['', '']);
     setRegStatusInput('Registered');
+    setProblemCodeInput('');
     setTeamModalOpen(true);
   };
 
@@ -177,6 +184,7 @@ export function TeamsView() {
     setCollegeNameInput(team.collegeName ?? '');
     setMembersInput(team.members.length > 0 ? [...team.members] : ['']);
     setRegStatusInput(team.registrationStatus);
+    setProblemCodeInput(team.problemCode || '');
     setTeamModalOpen(true);
   };
 
@@ -210,6 +218,7 @@ export function TeamsView() {
           collegeName: collegeNameInput,
           members: cleanMembers,
           registrationStatus: regStatusInput,
+          problemCode: problemCodeInput,
         });
       } else {
         await registerTeam({
@@ -217,11 +226,33 @@ export function TeamsView() {
           collegeName: collegeNameInput,
           members: cleanMembers,
           registrationStatus: regStatusInput,
+          problemCode: problemCodeInput,
         });
       }
       setTeamModalOpen(false);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not save team.',
+        'warning'
+      );
     } finally {
       setSavingTeam(false);
+    }
+  };
+
+  const handleDeleteTeam = async () => {
+    if (!teamToDelete) return;
+    setDeletingTeam(true);
+    try {
+      await deleteTeam(teamToDelete.id);
+      setTeamToDelete(null);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not delete team.',
+        'warning'
+      );
+    } finally {
+      setDeletingTeam(false);
     }
   };
 
@@ -490,6 +521,14 @@ export function TeamsView() {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setTeamToDelete(team)}
+                            className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
+                            title="Delete team"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
                       <span
@@ -562,6 +601,15 @@ export function TeamsView() {
                               title="Edit team"
                             >
                               <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTeamToDelete(team)}
+                              className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
+                              aria-label={`Delete ${team.id}`}
+                              title="Delete team"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </>
                         )}
@@ -746,6 +794,29 @@ export function TeamsView() {
           </select>
         </label>
 
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-text-secondary">
+            Problem Code (Chit)
+          </span>
+          <select
+            value={problemCodeInput}
+            onChange={(e) => setProblemCodeInput(e.target.value)}
+            className="min-h-11 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] text-[14px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
+          >
+            <option value="" className="bg-[#1C1C1E]">
+              — Unassigned —
+            </option>
+            {problemStatements.map((prob) => (
+              <option key={prob.code} value={prob.code} className="bg-[#1C1C1E]">
+                {prob.code} · {prob.title}
+                {prob.assignedTeamId && prob.assignedTeamId !== editingTeam?.id
+                  ? ` (Assigned to ${prob.assignedTeamId})`
+                  : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
@@ -877,6 +948,61 @@ export function TeamsView() {
                 className="apple-btn-primary min-h-10 px-5 rounded-[11px] text-[14px] font-semibold disabled:opacity-50"
               >
                 {savingChit ? 'Assigning...' : 'Save Chit Assignment'}
+              </button>
+            </div>
+          </>
+        )}
+      </AppleModal>
+
+      {/* Delete Team Confirmation */}
+      <AppleModal
+        open={Boolean(teamToDelete)}
+        onClose={() => setTeamToDelete(null)}
+        maxWidthClass="max-w-md"
+      >
+        {teamToDelete && (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[19px] font-semibold text-on-surface">
+                Delete Team?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setTeamToDelete(null)}
+                aria-label="Close modal"
+                className="p-2 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-[12px] bg-danger/10 border border-danger/30 p-3 flex items-start gap-2 text-danger text-[12.5px]">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                This permanently deletes{' '}
+                <strong>
+                  {teamToDelete.id} — {teamToDelete.name}
+                </strong>
+                , its public card and any evaluation records for this team. This
+                cannot be undone.
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setTeamToDelete(null)}
+                className="apple-btn-secondary min-h-10 px-4 rounded-[11px] text-[14px] font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingTeam}
+                onClick={handleDeleteTeam}
+                className="min-h-10 px-5 rounded-[11px] text-[14px] font-semibold bg-danger text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {deletingTeam ? 'Deleting...' : 'Delete Team'}
               </button>
             </div>
           </>
