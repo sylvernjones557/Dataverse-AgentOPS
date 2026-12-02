@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
-import { RegistrationStatus, Team } from '../types/evaluation';
+import { ProblemStatement, RegistrationStatus, Team } from '../types/evaluation';
 import {
   compareTeamIds,
   formatScore,
@@ -39,6 +39,9 @@ export function TeamsView() {
   } = useEvaluation();
 
   const isAdmin = activeWorkspaceRole === 'admin';
+
+  const chitUsageCount = (prob: ProblemStatement) =>
+    prob.assignedTeamIds?.length ?? (prob.assignedTeamId ? 1 : 0);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -256,26 +259,9 @@ export function TeamsView() {
     }
   };
 
-  const selectedProblemObj = problemStatements.find(
-    (p) => p.code === selectedProblemCode
-  );
-  const needsReassignConfirm = Boolean(
-    chitTeam &&
-      ((chitTeam.problemCode && chitTeam.problemCode !== selectedProblemCode) ||
-        (selectedProblemObj &&
-          selectedProblemObj.assignedTeamId &&
-          selectedProblemObj.assignedTeamId !== chitTeam.id))
-  );
-
   const handleAssignChit = async () => {
     if (!chitTeam) return;
     setAssignError(null);
-    if (needsReassignConfirm && !confirmReassign) {
-      setAssignError(
-        'Confirm intentional reassignment before replacing an existing chit allocation.'
-      );
-      return;
-    }
     setSavingChit(true);
     try {
       await assignProblemToTeam({
@@ -809,9 +795,9 @@ export function TeamsView() {
             {problemStatements.map((prob) => (
               <option key={prob.code} value={prob.code} className="bg-[#1C1C1E]">
                 {prob.code} · {prob.title}
-                {prob.assignedTeamId && prob.assignedTeamId !== editingTeam?.id
-                  ? ` (Assigned to ${prob.assignedTeamId})`
-                  : ''}
+                {chitUsageCount(prob) > 0
+                  ? ` (used by ${chitUsageCount(prob)})`
+                  : ' (free)'}
               </option>
             ))}
           </select>
@@ -887,9 +873,9 @@ export function TeamsView() {
                 {problemStatements.map((prob) => (
                   <option key={prob.code} value={prob.code} className="bg-[#1C1C1E]">
                     {prob.code} · {prob.title}
-                    {prob.assignedTeamId && prob.assignedTeamId !== chitTeam.id
-                      ? ` (Assigned to ${prob.assignedTeamId})`
-                      : ''}
+                    {chitUsageCount(prob) > 0
+                      ? ` (used by ${chitUsageCount(prob)})`
+                      : ' (free)'}
                   </option>
                 ))}
               </select>
@@ -907,27 +893,9 @@ export function TeamsView() {
               />
             </label>
 
-            {needsReassignConfirm && (
-              <div className="rounded-[12px] bg-warning/10 border border-warning/30 p-3 flex flex-col gap-2">
-                <div className="flex items-start gap-2 text-warning text-[12.5px] font-medium">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    Duplicate / Reassignment Safeguard: This action replaces an existing problem allocation.
-                  </span>
-                </div>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={confirmReassign}
-                    onChange={(e) => setConfirmReassign(e.target.checked)}
-                    className="mt-0.5 accent-[#FF9F0A]"
-                  />
-                  <span className="text-[12.5px] text-on-surface">
-                    Confirm intentional reassignment and preserve history.
-                  </span>
-                </label>
-              </div>
-            )}
+            <p className="text-[11.5px] text-text-secondary">
+              Chits are reusable — assigning this code will not unassign another team.
+            </p>
 
             {assignError && (
               <p className="text-[12.5px] text-danger">{assignError}</p>

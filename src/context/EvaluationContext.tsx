@@ -17,6 +17,8 @@ import {
   updatePassword,
 } from 'firebase/auth';
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -41,6 +43,7 @@ import {
   SAMPLE_PROBLEMS,
   SAMPLE_TEAMS,
 } from '../data/defaults';
+import { OFFICIAL_PROBLEMS } from '../data/officialProblems';
 import {
   OperationType,
   auth,
@@ -170,6 +173,7 @@ interface EvaluationContextValue {
     updates: { title: string; domain: string; description: string }
   ) => Promise<void>;
   deleteProblemStatement: (code: string) => Promise<void>;
+  seedOfficialProblems: () => Promise<void>;
   assignProblemToTeam: (input: {
     teamId: string;
     problemCode: string;
@@ -1087,6 +1091,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           if (cleanProblemCode && problemExists) {
             tx.update(doc(db, 'problemStatements', cleanProblemCode), {
               assignedTeamId: generatedId,
+              assignedTeamIds: arrayUnion(generatedId),
               updatedAt: serverTimestamp(),
             });
           }
@@ -1165,13 +1170,14 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         if (updates.problemCode !== undefined && updates.problemCode !== existingTeam.problemCode) {
           if (existingTeam.problemCode) {
             batch.update(doc(db, 'problemStatements', existingTeam.problemCode), {
-              assignedTeamId: '',
+              assignedTeamIds: arrayRemove(teamId),
               updatedAt: serverTimestamp(),
             });
           }
           if (nextProblemCode) {
             batch.update(doc(db, 'problemStatements', nextProblemCode), {
               assignedTeamId: teamId,
+              assignedTeamIds: arrayUnion(teamId),
               updatedAt: serverTimestamp(),
             });
           }
@@ -1195,7 +1201,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         const batch = writeBatch(db);
         if (existingTeam.problemCode) {
           batch.update(doc(db, 'problemStatements', existingTeam.problemCode), {
-            assignedTeamId: '',
+            assignedTeamIds: arrayRemove(teamId),
             updatedAt: serverTimestamp(),
           });
         }
@@ -1243,6 +1249,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             domain: input.domain.trim() || 'General AI Agents',
             description: input.description.trim(),
             assignedTeamId: '',
+            assignedTeamIds: [],
             allowedJudgeEmails: activeEmails,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1293,11 +1300,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
 
       try {
         const batch = writeBatch(db);
-        if (existingProb.assignedTeamId) {
-          batch.update(doc(db, 'teams', existingProb.assignedTeamId), {
-            problemCode: '',
-            updatedAt: serverTimestamp(),
-          });
+        for (const team of teams) {
+          if (team.problemCode === code) {
+            batch.update(doc(db, 'teams', team.id), {
+              problemCode: '',
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
         batch.delete(doc(db, 'problemStatements', code));
         await batch.commit();
@@ -1306,8 +1315,40 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         handleFirestoreError(err, OperationType.DELETE, `problemStatements/${code}`);
       }
     },
-    [problemStatements, showToast]
+    [problemStatements, teams, showToast]
   );
+
+  const seedOfficialProblems = useCallback(async () => {
+    const existingCodes = new Set(problemStatements.map((p) => p.code));
+    const missing = OFFICIAL_PROBLEMS.filter((p) => !existingCodes.has(p.code));
+    if (missing.length === 0) {
+      showToast('All 15 official problem statements are already present.', 'info');
+      return;
+    }
+    const activeEmails = activeJudges
+      .filter((j) => j.email.trim().length > 0)
+      .map((j) => j.email.trim().toLowerCase());
+    try {
+      const batch = writeBatch(db);
+      for (const p of missing) {
+        batch.set(doc(db, 'problemStatements', p.code), {
+          code: p.code,
+          title: p.title,
+          domain: 'Official Challenge',
+          description: `Task: ${p.task}\n\nMust Handle: ${p.mustHandle}\n\nRules: ${p.rules}`,
+          assignedTeamId: '',
+          assignedTeamIds: [],
+          allowedJudgeEmails: activeEmails,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      showToast(`Added ${missing.length} official problem statement(s)`, 'success');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'problemStatements');
+    }
+  }, [problemStatements, activeJudges, showToast]);
 
   const assignProblemToTeam = useCallback(
     async (input: {
@@ -1333,57 +1374,29 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
 
           if (prevCode === input.problemCode) return;
 
-          if (prevCode && !input.confirmReassign) {
-            throw new Error(
-              `REASSIGN_CONFIRM_REQUIRED: ${input.teamId} already has ${prevCode} assigned.`
-            );
-          }
-
-          let previousOwnerTeamRef = null;
           if (nextProbRef) {
             const probSnap = await tx.get(nextProbRef);
             if (!probSnap.exists()) {
               throw new Error(`Problem statement ${input.problemCode} not found.`);
-            }
-            const probData = probSnap.data() as ProblemStatement;
-            if (
-              probData.assignedTeamId &&
-              probData.assignedTeamId !== input.teamId
-            ) {
-              if (!input.confirmReassign) {
-                throw new Error(
-                  `DUPLICATE_ASSIGNMENT: ${input.problemCode} is already assigned to ${probData.assignedTeamId}.`
-                );
-              }
-              previousOwnerTeamRef = doc(db, 'teams', probData.assignedTeamId);
             }
           }
 
           const prevProbRef = prevCode
             ? doc(db, 'problemStatements', prevCode)
             : null;
-          const prevProbSnap = prevProbRef ? await tx.get(prevProbRef) : null;
-          const prevOwnerSnap = previousOwnerTeamRef
-            ? await tx.get(previousOwnerTeamRef)
-            : null;
 
-          if (prevProbRef && prevProbSnap?.exists()) {
+          if (prevProbRef) {
             tx.update(prevProbRef, {
-              assignedTeamId: '',
-              updatedAt: serverTimestamp(),
-            });
-          }
-
-          if (previousOwnerTeamRef && prevOwnerSnap?.exists()) {
-            tx.update(previousOwnerTeamRef, {
-              problemCode: '',
+              assignedTeamIds: arrayRemove(input.teamId),
               updatedAt: serverTimestamp(),
             });
           }
 
           if (nextProbRef) {
+            // Chits are shared: assigning to another team never unassigns anyone else.
             tx.update(nextProbRef, {
               assignedTeamId: input.teamId,
+              assignedTeamIds: arrayUnion(input.teamId),
               updatedAt: serverTimestamp(),
             });
           }
@@ -2494,6 +2507,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,
+      seedOfficialProblems,
       assignProblemToTeam,
       updateJudgeAccount,
       addAdminUser,
@@ -2562,6 +2576,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,
+      seedOfficialProblems,
       assignProblemToTeam,
       updateJudgeAccount,
       addAdminUser,

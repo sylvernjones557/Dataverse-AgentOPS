@@ -132,7 +132,8 @@ export interface ProblemStatement {
   title: string;
   domain: string;
   description: string;
-  assignedTeamId: string; // '' if unassigned
+  assignedTeamId: string; // legacy: most recent team assigned
+  assignedTeamIds?: string[]; // all teams sharing this chit
   allowedJudgeEmails: string[];
   createdAt?: unknown;
   updatedAt?: unknown;

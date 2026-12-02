@@ -167,13 +167,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'code', 'title', 'domain', 'description', 'assignedTeamId',
-          'allowedJudgeEmails', 'createdAt', 'updatedAt'
+          'assignedTeamIds', 'allowedJudgeEmails', 'createdAt', 'updatedAt'
         ])
-        && data.code is string && data.code.size() >= 4 && data.code.size() <= 24 && data.code.matches('^AP-[0-9]{2,4}$')
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 24 && data.code.matches('^(AP-[0-9]{2,4}|P-[0-9]{3})$')
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.domain is string && data.domain.size() <= 80
         && data.description is string && data.description.size() <= 2000
         && data.assignedTeamId is string && data.assignedTeamId.size() <= 24
+        && (!('assignedTeamIds' in data) || (data.assignedTeamIds is list && data.assignedTeamIds.size() <= 500 && data.assignedTeamIds.all(x, x is string && x.size() <= 24)))
         && data.allowedJudgeEmails is list && data.allowedJudgeEmails.size() <= 2
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

@@ -29,6 +29,7 @@ export function SettingsView() {
     createProblemStatement,
     updateProblemStatement,
     deleteProblemStatement,
+    seedOfficialProblems,
     allocationHistory,
     auditLogs,
     seedSampleEventData,
@@ -104,6 +105,9 @@ export function SettingsView() {
     null
   );
   const [deletingProblem, setDeletingProblem] = useState(false);
+
+  const chitUsageCount = (prob: ProblemStatement) =>
+    prob.assignedTeamIds?.length ?? (prob.assignedTeamId ? 1 : 0);
 
   const openCreateProblem = () => {
     setEditingProblem(null);
@@ -242,14 +246,25 @@ export function SettingsView() {
                 Unique codes (AP-01, AP-02...) are generated atomically. Assign chits to teams from Teams &amp; Chits.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={openCreateProblem}
-              className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Problem Statement</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openCreateProblem}
+                className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Problem Statement</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void seedOfficialProblems()}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap"
+                title="Load the 15 official event topics (P-001 to P-015). Already-existing codes are skipped."
+              >
+                <Database className="w-4 h-4" />
+                <span>Load 15 Official Topics</span>
+              </button>
+            </div>
           </div>
 
           {problemStatements.length === 0 ? (
@@ -289,13 +304,12 @@ export function SettingsView() {
                         </button>
                         <button
                           type="button"
-                          disabled={Boolean(prob.assignedTeamId)}
                           onClick={() => setProblemToDelete(prob)}
-                          className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10 disabled:opacity-30 disabled:hover:text-text-secondary disabled:hover:bg-transparent"
+                          className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
                           aria-label={`Delete ${prob.code}`}
                           title={
-                            prob.assignedTeamId
-                              ? `Assigned to ${prob.assignedTeamId} — unassign before deleting`
+                            chitUsageCount(prob) > 0
+                              ? `Delete ${prob.code} — will unassign ${chitUsageCount(prob)} team(s)`
                               : `Delete ${prob.code}`
                           }
                         >
@@ -313,9 +327,9 @@ export function SettingsView() {
 
                   <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-[12px]">
                     <span className="text-text-secondary">Chit Allocation</span>
-                    {prob.assignedTeamId ? (
+                    {chitUsageCount(prob) > 0 ? (
                       <span className="font-mono font-medium text-success">
-                        Assigned to {prob.assignedTeamId}
+                        Used by {chitUsageCount(prob)} team{chitUsageCount(prob) === 1 ? '' : 's'}
                       </span>
                     ) : (
                       <span className="text-text-secondary">Available</span>
