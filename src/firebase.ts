@@ -74,11 +74,11 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
-    }
-    return true;
+    const code = (error as { code?: string })?.code;
+    // Reaching the server is enough — a missing doc or denied read still proves connectivity.
+    if (code === 'not-found' || code === 'permission-denied') return true;
+    console.error('Firebase connection failed:', error);
+    return false;
   }
 }
 
