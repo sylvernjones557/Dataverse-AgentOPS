@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { AppleModal } from '../components/AppleModal';
+import { CosmicIncursionBurst } from '../components/CosmicIncursionBurst';
 import { ScrubOrbHero } from '../components/ScrubOrbHero';
 import { SpaceStarfieldCanvas } from '../components/SpaceStarfieldCanvas';
 import { useEvaluation } from '../context/EvaluationContext';
@@ -300,6 +301,40 @@ export function LandingPageView() {
     activeRoundEndsIso
   );
 
+  // Fire a cosmic burst exactly once when a live round timer reaches zero.
+  const [burstKey, setBurstKey] = useState(0);
+  const previousSecondsRef = useRef<number | null>(null);
+  const previousRoundRef = useRef('');
+  useEffect(() => {
+    const roundId =
+      publicConfig.round1Status === 'in_progress'
+        ? 'round1'
+        : publicConfig.round2Status === 'in_progress'
+        ? 'round2'
+        : '';
+    if (!roundId || !countdown.isRoundActive) {
+      previousSecondsRef.current = null;
+      previousRoundRef.current = '';
+      return;
+    }
+    const previousSeconds = previousSecondsRef.current;
+    if (
+      previousRoundRef.current === roundId &&
+      previousSeconds !== null &&
+      previousSeconds > 0 &&
+      countdown.totalSeconds === 0
+    ) {
+      setBurstKey((key) => key + 1);
+    }
+    previousSecondsRef.current = countdown.totalSeconds;
+    previousRoundRef.current = roundId;
+  }, [
+    countdown.totalSeconds,
+    countdown.isRoundActive,
+    publicConfig.round1Status,
+    publicConfig.round2Status,
+  ]);
+
   const eventStatus = useMemo(() => {
     if (publicConfig.finalResultsPublished) {
       return {
@@ -564,6 +599,7 @@ export function LandingPageView() {
       <div className="relative min-h-screen bg-[#000000] text-white flex flex-col selection:bg-white/20 selection:text-white overflow-x-clip">
         {/* Continuous Deep-Space Twinkling Starfield Across Entire Pure-Black Page */}
         <SpaceStarfieldCanvas className="fixed inset-0 z-0 w-full h-full opacity-95" />
+        <CosmicIncursionBurst burstKey={burstKey} />
 
         {/* SECTION 01 — BRIEF EDITORIAL INTRO REVEAL (Preserved on Refresh) */}
         <AnimatePresence>
