@@ -174,7 +174,7 @@ service cloud.firestore {
         && data.domain is string && data.domain.size() <= 80
         && data.description is string && data.description.size() <= 2000
         && data.assignedTeamId is string && data.assignedTeamId.size() <= 24
-        && (!('assignedTeamIds' in data) || (data.assignedTeamIds is list && data.assignedTeamIds.size() <= 500 && data.assignedTeamIds.all(x, x is string && x.size() <= 24)))
+        && (!('assignedTeamIds' in data) || (data.assignedTeamIds is list && data.assignedTeamIds.size() <= 500))
         && data.allowedJudgeEmails is list && data.allowedJudgeEmails.size() <= 2
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
