@@ -1531,6 +1531,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
               email: normalizedEmail,
               uid: nextUid,
               active: updates.active,
+              createdBy: (auth.currentUser?.email ?? '').toLowerCase(),
             }
           : j
       );
@@ -1575,6 +1576,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           email: normalizedEmail,
           uid: nextUid,
           active: updates.active,
+          createdBy: (auth.currentUser?.email ?? '').toLowerCase(),
           updatedAt: serverTimestamp(),
         });
 

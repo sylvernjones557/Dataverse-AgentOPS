@@ -10,7 +10,7 @@ interface Particle {
 }
 
 const COLORS = ['255, 255, 255', '165, 180, 252', '129, 140, 248', '210, 224, 255'];
-const DURATION = 3600;
+const DURATION = 2800;
 
 export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -30,14 +30,16 @@ export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    // Keep the celebration below the WebGL orb so the planet is never obscured.
     const cx = width / 2;
-    const cy = height * 0.42;
+    const cy = height * 0.8;
     const maxR = Math.hypot(width, height) * 0.55;
 
-    const particles: Particle[] = Array.from({ length: reduced ? 22 : 130 }, (_, i) => ({
-      angle: (i / (reduced ? 22 : 130)) * Math.PI * 2 + Math.random() * 0.08,
-      speed: maxR * (0.55 + Math.random() * 0.75),
-      size: 0.9 + Math.random() * 2.4,
+    const count = reduced ? 18 : 90;
+    const particles: Particle[] = Array.from({ length: count }, (_, i) => ({
+      angle: (i / count) * Math.PI * 2 + Math.random() * 0.08,
+      speed: maxR * (0.3 + Math.random() * 0.5),
+      size: 0.7 + Math.random() * 1.6,
       hue: COLORS[i % COLORS.length],
       delay: Math.random() * 260,
       trail: 0.35 + Math.random() * 0.65,
@@ -59,12 +61,12 @@ export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
       ctx.clearRect(0, 0, width, height);
 
       // Central flash — bright, then gone.
-      if (p < 0.22) {
-        const flash = 1 - p / 0.22;
-        const r = 30 + easeOut(p / 0.22) * 260;
+      if (p < 0.18) {
+        const flash = 1 - p / 0.18;
+        const r = 24 + easeOut(p / 0.18) * 170;
         const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-        g.addColorStop(0, `rgba(255,255,255,${(flash * 0.85).toFixed(3)})`);
-        g.addColorStop(0.25, `rgba(165,180,252,${(flash * 0.35).toFixed(3)})`);
+        g.addColorStop(0, `rgba(255,255,255,${(flash * 0.42).toFixed(3)})`);
+        g.addColorStop(0.25, `rgba(165,180,252,${(flash * 0.16).toFixed(3)})`);
         g.addColorStop(1, 'rgba(129,140,248,0)');
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -77,7 +79,7 @@ export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
         const rp = Math.min(1, Math.max(0, (p - i * 0.1) / 0.72));
         if (rp <= 0 || rp >= 1) continue;
         const radius = easeOut(rp) * maxR;
-        const a = (1 - rp) * (0.55 - i * 0.12);
+        const a = (1 - rp) * (0.3 - i * 0.07);
         ctx.strokeStyle = `rgba(${COLORS[i + 1]}, ${a.toFixed(3)})`;
         ctx.lineWidth = 1.6 - i * 0.35;
         ctx.beginPath();
@@ -91,7 +93,7 @@ export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
         if (local <= 0) continue;
         const travel = easeOut(Math.min(1, local / 1.9)) * part.speed;
         const fade = Math.max(0, 1 - elapsed / DURATION);
-        const a = Math.min(1, fade * (0.45 + part.trail * 0.55));
+        const a = Math.min(0.75, fade * (0.3 + part.trail * 0.4));
         const px = cx + Math.cos(part.angle) * travel;
         const py = cy + Math.sin(part.angle) * travel;
 
@@ -106,13 +108,6 @@ export function CosmicIncursionBurst({ burstKey }: { burstKey: number }) {
         ctx.beginPath();
         ctx.arc(px, py, part.size, 0, Math.PI * 2);
         ctx.fill();
-      }
-
-      // Faint full-frame wash that settles the flash.
-      if (p > 0.05 && p < 0.55) {
-        const wash = Math.sin(((p - 0.05) / 0.5) * Math.PI) * 0.12;
-        ctx.fillStyle = `rgba(129, 140, 248, ${wash.toFixed(3)})`;
-        ctx.fillRect(0, 0, width, height);
       }
 
       rafId = window.requestAnimationFrame(draw);

@@ -157,6 +157,7 @@ export interface Judge {
   email: string;
   uid: string;
   active: boolean;
+  createdBy?: string;
   updatedAt?: unknown;
 }
 

@@ -199,7 +199,7 @@ service cloud.firestore {
 
     function isValidJudge(data) {
       return data.keys().hasAll(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'createdBy', 'updatedAt'])
         && data.id in ['j1', 'j2']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40
@@ -208,6 +208,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() <= 200
         && data.uid is string && data.uid.size() <= 128
         && data.active is bool
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 200))
         && data.updatedAt is timestamp;
     }
 
