@@ -1,26 +1,90 @@
 import { useMemo } from 'react';
-import { Download, FileText, Printer } from 'lucide-react';
+import { Award, Download, FileText, Printer } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
 import {
+  compareTeamIds,
   downloadFile,
   formatScore,
-  getCombinedScore,
-  sortTeamsForFinalLeaderboard,
-  sumRound1,
-  sumRound2,
+  getTeamFinalSummary,
 } from '../utils/scoring';
 
 export function FinalResultsView() {
-  const { state, navigate } = useEvaluation();
+  const {
+    activeWorkspaceRole,
+    teams,
+    eventState,
+    publicConfig,
+    activeJudges,
+    partitions,
+    evaluations,
+    navigate,
+    publishFinalResults,
+  } = useEvaluation();
 
-  const leaderboard = useMemo(
-    () => sortTeamsForFinalLeaderboard(state.teams),
-    [state.teams]
-  );
+  const isAdmin = activeWorkspaceRole === 'admin';
+
+  // If Judge is viewing published standings, display publishedStandings safely
+  const leaderboard = useMemo(() => {
+    if (!isAdmin && publicConfig.finalResultsPublished) {
+      return publicConfig.publishedStandings.map((s) => ({
+        teamId: s.teamId,
+        teamName: s.teamName,
+        problemCode: s.problemCode,
+        r1Score: s.round1Score as number | null,
+        r2Score: s.round2Score as number | null,
+        combined: s.finalScore as number | null,
+        scoringMode: s.scoringMode,
+      }));
+    }
+
+    const shortlisted = teams.filter(
+      (t) => t.shortlisted && t.registrationStatus !== 'Withdrawn'
+    );
+    return shortlisted
+      .map((team) => {
+        const sum = getTeamFinalSummary(
+          team,
+          eventState,
+          activeJudges,
+          partitions,
+          evaluations
+        );
+        return {
+          teamId: team.id,
+          teamName: team.name,
+          problemCode: team.problemCode,
+          r1Score: sum.r1.officialScore,
+          r2Score: sum.r2.officialScore,
+          combined: sum.combinedScore,
+          displaySort: sum.displaySortScore,
+          scoringMode: sum.r2.scoringModeUsed,
+        };
+      })
+      .sort((a, b) => {
+        if (a.combined !== null && b.combined === null) return -1;
+        if (a.combined === null && b.combined !== null) return 1;
+        const diff = b.displaySort - a.displaySort;
+        if (diff !== 0) return diff;
+        return compareTeamIds(a.teamId, b.teamId);
+      });
+  }, [
+    isAdmin,
+    publicConfig,
+    teams,
+    eventState,
+    activeJudges,
+    partitions,
+    evaluations,
+  ]);
 
   const first = leaderboard[0];
   const second = leaderboard[1];
   const third = leaderboard[2];
+
+  const modeLabel = (mode: string) =>
+    mode === 'single_judge_exception'
+      ? 'Single-Judge Exception'
+      : 'Two-Judge Average';
 
   const handlePrint = () => {
     window.print();
@@ -28,34 +92,38 @@ export function FinalResultsView() {
 
   const handleDownloadSummary = () => {
     const lines = [
-      'AGENTOPS EVALUATION HUB — FINAL COMBINED STANDINGS',
-      '===================================================',
+      'DATAVERSE — AGENTOPS — FINAL COMBINED STANDINGS',
+      '=================================================',
       `Generated: ${new Date().toLocaleString()}`,
       `Shortlisted Finalists: ${leaderboard.length}`,
+      `Round 2 Scoring Mode: ${modeLabel(eventState.round2ScoringMode)}`,
       '',
       'TOP 3 PODIUM',
       '------------',
       first
-        ? `1st Place: ${first.id} — ${first.name} (${formatScore(getCombinedScore(first))} / 100 | R1: ${formatScore(sumRound1(first.round1Scores))}, R2: ${formatScore(sumRound2(first.round2Scores))})`
+        ? `1st Place: ${first.teamId} — ${first.teamName} (${first.combined === null ? 'Pending' : formatScore(first.combined)} / 100 | R1: ${first.r1Score === null ? 'Pending' : formatScore(first.r1Score)}, R2: ${first.r2Score === null ? 'Pending' : formatScore(first.r2Score)})`
         : '1st Place: —',
       second
-        ? `2nd Place: ${second.id} — ${second.name} (${formatScore(getCombinedScore(second))} / 100 | R1: ${formatScore(sumRound1(second.round1Scores))}, R2: ${formatScore(sumRound2(second.round2Scores))})`
+        ? `2nd Place: ${second.teamId} — ${second.teamName} (${second.combined === null ? 'Pending' : formatScore(second.combined)} / 100 | R1: ${second.r1Score === null ? 'Pending' : formatScore(second.r1Score)}, R2: ${second.r2Score === null ? 'Pending' : formatScore(second.r2Score)})`
         : '2nd Place: —',
       third
-        ? `3rd Place: ${third.id} — ${third.name} (${formatScore(getCombinedScore(third))} / 100 | R1: ${formatScore(sumRound1(third.round1Scores))}, R2: ${formatScore(sumRound2(third.round2Scores))})`
+        ? `3rd Place: ${third.teamId} — ${third.teamName} (${third.combined === null ? 'Pending' : formatScore(third.combined)} / 100 | R1: ${third.r1Score === null ? 'Pending' : formatScore(third.r1Score)}, R2: ${third.r2Score === null ? 'Pending' : formatScore(third.r2Score)})`
         : '3rd Place: —',
       '',
       'COMPLETE LEADERBOARD',
       '--------------------',
       ...leaderboard.map((t, i) => {
-        const r1 = formatScore(sumRound1(t.round1Scores));
-        const r2 =
-          t.round2Status === 'Pending' ? 'Pending' : formatScore(sumRound2(t.round2Scores));
-        const total = formatScore(getCombinedScore(t));
-        return `#${i + 1} | ${t.id} (${t.problemCode}) | ${t.name} | R1: ${r1}/50 | R2: ${r2}/50 | Final: ${total}/100`;
+        const r1 = t.r1Score === null ? 'Pending' : formatScore(t.r1Score);
+        const r2 = t.r2Score === null ? 'Pending' : formatScore(t.r2Score);
+        const total = t.combined === null ? 'Pending' : formatScore(t.combined);
+        return `#${i + 1} | ${t.teamId} (${t.problemCode || '—'}) | ${t.teamName} | R1: ${r1}/50 | R2: ${r2}/50 | Final: ${total}/100 | Mode: ${modeLabel(t.scoringMode)}`;
       }),
     ];
-    downloadFile('agentops_final_summary.txt', lines.join('\n'), 'text/plain;charset=utf-8');
+    downloadFile(
+      'agentops_final_summary.txt',
+      lines.join('\n'),
+      'text/plain;charset=utf-8'
+    );
   };
 
   const handleExportCsv = () => {
@@ -67,23 +135,20 @@ export function FinalResultsView() {
       'Round 1 (/50)',
       'Round 2 (/50)',
       'Final (/100)',
-      'Round 2 Status',
+      'Round 2 Scoring Mode',
     ];
-    const rows = leaderboard.map((t, idx) => {
-      const r1 = sumRound1(t.round1Scores);
-      const r2 = t.round2Status === 'Pending' ? '' : sumRound2(t.round2Scores);
-      const total = getCombinedScore(t);
-      return [
+    const rows = leaderboard.map((t, idx) =>
+      [
         idx + 1,
-        t.id,
-        t.problemCode,
-        `"${t.name.replace(/"/g, '""')}"`,
-        r1,
-        r2,
-        total,
-        t.round2Status,
-      ].join(',');
-    });
+        t.teamId,
+        t.problemCode || '',
+        `"${t.teamName.replace(/"/g, '""')}"`,
+        t.r1Score === null ? 'Pending' : t.r1Score,
+        t.r2Score === null ? 'Pending' : t.r2Score,
+        t.combined === null ? 'Pending' : t.combined,
+        modeLabel(t.scoringMode),
+      ].join(',')
+    );
     downloadFile(
       'agentops_final_results.csv',
       [header.join(','), ...rows].join('\n'),
@@ -99,45 +164,62 @@ export function FinalResultsView() {
             Final Results
           </h1>
           <p className="text-[14px] lg:text-[15px] text-text-secondary">
-            Combined Round 1 (THINK-2-FLOW) and Round 2 (AGENTXEC) standings out of 100.
+            Combined Round 1 (THINK-2-FLOW) + Round 2 (AGENTXEC) standings out of 100 · Mode:{' '}
+            <span className="text-on-surface font-medium">
+              {modeLabel(eventState.round2ScoringMode)}
+            </span>
           </p>
         </div>
 
         <div className="no-print flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={eventState.round2Status !== 'completed'}
+              onClick={() => publishFinalResults()}
+              className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[10px] text-[12.5px] font-semibold disabled:opacity-45 whitespace-nowrap"
+            >
+              <Award className="w-4 h-4" />
+              <span>
+                {eventState.finalResultsPublished
+                  ? 'Republish Results'
+                  : 'Publish Final Results'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePrint}
-            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap"
+            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
-            <span>Print Leaderboard</span>
+            <span>Print</span>
           </button>
           <button
             type="button"
             onClick={handleDownloadSummary}
-            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap"
+            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap"
           >
             <FileText className="w-4 h-4" />
-            <span>Download Summary</span>
+            <span>Summary</span>
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            className="apple-btn-primary inline-flex items-center gap-1.5 min-h-9 px-4 rounded-[10px] text-[12.5px] font-semibold whitespace-nowrap"
+            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            <span>Export Results</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </section>
 
-      {/* Restrained Top 3 Podium */}
+      {/* Top 3 Podium */}
       {leaderboard.length >= 3 && (
         <section
           aria-label="Top three teams"
           className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
         >
-          {/* 2nd Place */}
           {second && (
             <article className="print-card apple-card rounded-[20px] p-6 flex flex-col gap-2 order-2 md:order-1">
               <div className="flex items-center justify-between">
@@ -145,28 +227,27 @@ export function FinalResultsView() {
                   Second Place
                 </span>
                 <span className="font-mono text-[13px] font-medium text-text-secondary">
-                  {second.id}
+                  {second.teamId}
                 </span>
               </div>
               <h2 className="text-[20px] tracking-[-0.015em] font-semibold text-on-surface">
-                {second.name}
+                {second.teamName}
               </h2>
               <p className="text-[34px] leading-[40px] tracking-[-0.025em] font-semibold text-on-surface tabular-nums">
-                {formatScore(getCombinedScore(second))}{' '}
-                <span className="text-[14px] text-text-secondary font-normal">
-                  / 100
-                </span>
+                {second.combined === null ? 'Pending' : formatScore(second.combined)}{' '}
+                {second.combined !== null && (
+                  <span className="text-[14px] text-text-secondary font-normal">
+                    / 100
+                  </span>
+                )}
               </p>
               <p className="text-[12px] font-medium text-text-secondary tabular-nums">
-                R1: {formatScore(sumRound1(second.round1Scores))} · R2:{' '}
-                {second.round2Status === 'Pending'
-                  ? '—'
-                  : formatScore(sumRound2(second.round2Scores))}
+                R1: {second.r1Score === null ? '—' : formatScore(second.r1Score)} · R2:{' '}
+                {second.r2Score === null ? 'Pending' : formatScore(second.r2Score)}
               </p>
             </article>
           )}
 
-          {/* 1st Place */}
           {first && (
             <article
               className="print-card apple-card border-[#0A84FF]/40 rounded-[20px] p-6 flex flex-col gap-2 order-1 md:order-2"
@@ -182,28 +263,27 @@ export function FinalResultsView() {
                   First Place
                 </span>
                 <span className="font-mono text-[13px] font-medium text-[#64D2FF]">
-                  {first.id}
+                  {first.teamId}
                 </span>
               </div>
               <h2 className="text-[26px] leading-[32px] tracking-[-0.02em] font-semibold text-on-surface">
-                {first.name}
+                {first.teamName}
               </h2>
               <p className="text-[36px] leading-[44px] tracking-[-0.025em] font-semibold text-on-surface tabular-nums">
-                {formatScore(getCombinedScore(first))}{' '}
-                <span className="text-[14px] text-text-secondary font-normal">
-                  / 100
-                </span>
+                {first.combined === null ? 'Pending' : formatScore(first.combined)}{' '}
+                {first.combined !== null && (
+                  <span className="text-[14px] text-text-secondary font-normal">
+                    / 100
+                  </span>
+                )}
               </p>
               <p className="text-[12px] font-medium text-text-secondary tabular-nums">
-                R1: {formatScore(sumRound1(first.round1Scores))} · R2:{' '}
-                {first.round2Status === 'Pending'
-                  ? '—'
-                  : formatScore(sumRound2(first.round2Scores))}
+                R1: {first.r1Score === null ? '—' : formatScore(first.r1Score)} · R2:{' '}
+                {first.r2Score === null ? 'Pending' : formatScore(first.r2Score)}
               </p>
             </article>
           )}
 
-          {/* 3rd Place */}
           {third && (
             <article className="print-card apple-card rounded-[20px] p-6 flex flex-col gap-2 order-3">
               <div className="flex items-center justify-between">
@@ -211,67 +291,128 @@ export function FinalResultsView() {
                   Third Place
                 </span>
                 <span className="font-mono text-[13px] font-medium text-text-secondary">
-                  {third.id}
+                  {third.teamId}
                 </span>
               </div>
               <h2 className="text-[20px] tracking-[-0.015em] font-semibold text-on-surface">
-                {third.name}
+                {third.teamName}
               </h2>
               <p className="text-[34px] leading-[40px] tracking-[-0.025em] font-semibold text-on-surface tabular-nums">
-                {formatScore(getCombinedScore(third))}{' '}
-                <span className="text-[14px] text-text-secondary font-normal">
-                  / 100
-                </span>
+                {third.combined === null ? 'Pending' : formatScore(third.combined)}{' '}
+                {third.combined !== null && (
+                  <span className="text-[14px] text-text-secondary font-normal">
+                    / 100
+                  </span>
+                )}
               </p>
               <p className="text-[12px] font-medium text-text-secondary tabular-nums">
-                R1: {formatScore(sumRound1(third.round1Scores))} · R2:{' '}
-                {third.round2Status === 'Pending'
-                  ? '—'
-                  : formatScore(sumRound2(third.round2Scores))}
+                R1: {third.r1Score === null ? '—' : formatScore(third.r1Score)} · R2:{' '}
+                {third.r2Score === null ? 'Pending' : formatScore(third.r2Score)}
               </p>
             </article>
           )}
         </section>
       )}
 
-      {/* Complete Leaderboard */}
-      <section className="print-card apple-card rounded-[20px] overflow-hidden">
+      {/* Mobile Standings Cards (Zero Horizontal Scroll) */}
+      <section className="md:hidden flex flex-col gap-3 no-print" aria-label="Standings cards">
+        {leaderboard.length === 0 ? (
+          <div className="apple-card rounded-[18px] p-8 text-center text-[14px] text-text-secondary">
+            No shortlisted finalists available yet.
+          </div>
+        ) : (
+          leaderboard.map((row, idx) => (
+            <button
+              key={row.teamId}
+              type="button"
+              disabled={!isAdmin}
+              onClick={() => isAdmin && navigate('agentxec', row.teamId)}
+              className="apple-card rounded-[18px] p-4 text-left flex flex-col gap-2.5 disabled:cursor-default"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[12px]">
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        idx === 0 ? 'text-[#0A84FF]' : 'text-text-secondary'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <span className="font-mono font-medium text-[#0A84FF]">
+                      {row.teamId}
+                    </span>
+                    <span className="text-text-secondary truncate">
+                      · {modeLabel(row.scoringMode)}
+                    </span>
+                  </div>
+                  <h3 className="text-[16px] font-semibold text-on-surface truncate mt-0.5">
+                    {row.teamName}
+                  </h3>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[11px] text-text-secondary">Final</p>
+                  <p className="text-[19px] font-semibold text-on-surface tabular-nums">
+                    {row.combined === null ? 'Pending' : `${formatScore(row.combined)} / 100`}
+                  </p>
+                </div>
+              </div>
+              <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between text-[12.5px] text-text-secondary tabular-nums">
+                <span>R1: {row.r1Score === null ? 'Pending' : `${formatScore(row.r1Score)} / 50`}</span>
+                <span>R2: {row.r2Score === null ? 'Pending' : `${formatScore(row.r2Score)} / 50`}</span>
+              </div>
+            </button>
+          ))
+        )}
+      </section>
+
+      {/* Desktop Complete Leaderboard */}
+      <section className="hidden md:block print-card apple-card rounded-[20px] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/[0.08] bg-white/[0.03]">
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary">
                   Rank
                 </th>
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary">
                   Team ID
                 </th>
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary">
                   Team Name
                 </th>
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary">
+                  Scoring Mode
+                </th>
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
                   Round 1 / 50
                 </th>
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
                   Round 2 / 50
                 </th>
-                <th scope="col" className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
+                <th className="py-3 px-4 text-[12px] font-medium text-text-secondary text-right">
                   Final / 100
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.07]">
-              {leaderboard.map((team, idx) => {
-                const r1 = sumRound1(team.round1Scores);
-                const r2Pending = team.round2Status === 'Pending';
-                const r2 = sumRound2(team.round2Scores);
-                const combined = getCombinedScore(team);
-
-                return (
+              {leaderboard.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="py-10 px-4 text-center text-[14px] text-text-secondary"
+                  >
+                    No shortlisted finalists available yet.
+                  </td>
+                </tr>
+              ) : (
+                leaderboard.map((row, idx) => (
                   <tr
-                    key={team.id}
-                    onClick={() => navigate('agentxec', team.id)}
-                    className="hover:bg-white/[0.04] transition-colors cursor-pointer"
+                    key={row.teamId}
+                    onClick={() => isAdmin && navigate('agentxec', row.teamId)}
+                    className={`hover:bg-white/[0.04] transition-colors ${
+                      isAdmin ? 'cursor-pointer' : ''
+                    }`}
                   >
                     <td
                       className={`py-3.5 px-4 text-[14px] tabular-nums ${
@@ -283,23 +424,26 @@ export function FinalResultsView() {
                       {idx + 1}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-[13px] font-medium text-[#0A84FF]">
-                      {team.id}
+                      {row.teamId}
                     </td>
                     <td className="py-3.5 px-4 text-[14px] font-medium text-on-surface">
-                      {team.name}
+                      {row.teamName}
+                    </td>
+                    <td className="py-3.5 px-4 text-[12px] text-text-secondary">
+                      {modeLabel(row.scoringMode)}
                     </td>
                     <td className="py-3.5 px-4 text-[14px] text-text-secondary text-right tabular-nums">
-                      {formatScore(r1)}
+                      {row.r1Score === null ? 'Pending' : formatScore(row.r1Score)}
                     </td>
                     <td className="py-3.5 px-4 text-[14px] text-text-secondary text-right tabular-nums">
-                      {r2Pending ? 'Pending' : formatScore(r2)}
+                      {row.r2Score === null ? 'Pending' : formatScore(row.r2Score)}
                     </td>
                     <td className="py-3.5 px-4 text-[17px] font-semibold text-on-surface text-right tabular-nums">
-                      {formatScore(combined)}
+                      {row.combined === null ? 'Pending' : formatScore(row.combined)}
                     </td>
                   </tr>
-                );
-              })}
+                ))
+              )}
             </tbody>
           </table>
         </div>

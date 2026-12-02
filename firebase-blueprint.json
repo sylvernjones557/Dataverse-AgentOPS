@@ -1,0 +1,641 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized event administrator mapped by verified Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "EventPublicConfig": {
+      "title": "EventPublicConfig",
+      "description": "Publicly visible DATAVERSE — AGENTOPS event metadata, schedule, status, and published podium summary.",
+      "type": "object",
+      "properties": {
+        "eventTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "eventSubtitle": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "dateLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "timeLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "venue": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "eventStartIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "eventEndIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "round1Status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "completed"]
+        },
+        "round2Status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "completed"]
+        },
+        "finalResultsPublished": {
+          "type": "boolean"
+        },
+        "publishedStandings": {
+          "type": "array",
+          "description": "Sanitized published leaderboard without student PII."
+        },
+        "round1DurationMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 360
+        },
+        "round2DurationMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 360
+        },
+        "round1EndsAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "round2EndsAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeRoundCountdownEndsAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeCountdownLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "eventTitle",
+        "description",
+        "dateLabel",
+        "timeLabel",
+        "venue",
+        "eventStartIso",
+        "eventEndIso",
+        "round1Status",
+        "round2Status",
+        "finalResultsPublished",
+        "updatedAt"
+      ]
+    },
+    "EventState": {
+      "title": "EventState",
+      "description": "Authoritative workflow, locking, judge mode, and Round 1/Round 2 configuration state.",
+      "type": "object",
+      "properties": {
+        "round1Status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "completed"]
+        },
+        "round2Status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "completed"]
+        },
+        "finalResultsPublished": {
+          "type": "boolean"
+        },
+        "partitionMode": {
+          "type": "string",
+          "enum": ["enabled", "disabled"]
+        },
+        "partitionCount": {
+          "type": "integer"
+        },
+        "shortlistConfirmed": {
+          "type": "boolean"
+        },
+        "round2ScoringMode": {
+          "type": "string",
+          "enum": ["normal_two_judge", "single_judge_exception"]
+        },
+        "round2ExceptionJudgeId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "activeJudgeEmails": {
+          "type": "array",
+          "description": "Bounded list of up to 2 active judge verified emails."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "round1Status",
+        "round2Status",
+        "finalResultsPublished",
+        "partitionMode",
+        "partitionCount",
+        "shortlistConfirmed",
+        "round2ScoringMode",
+        "activeJudgeEmails",
+        "updatedAt"
+      ]
+    },
+    "SequenceCounter": {
+      "title": "SequenceCounter",
+      "description": "Atomic sequence counter used inside Firestore transactions for AG-XX and AP-XX generation.",
+      "type": "object",
+      "properties": {
+        "nextNumber": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nextNumber", "updatedAt"]
+    },
+    "PublicTeamCard": {
+      "title": "PublicTeamCard",
+      "description": "Sanitized public team identity card containing zero student PII.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^AG-[0-9]{2,4}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "registrationStatus": {
+          "type": "string",
+          "enum": ["Registered", "Checked In", "Withdrawn"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["teamId", "name", "initials", "registrationStatus", "isPublic", "updatedAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Persistent team record with 1-3 students, assigned problem code, partition, and shortlist flag.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^AG-[0-9]{2,4}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "collegeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "members": {
+          "type": "array",
+          "description": "1 to 3 student names."
+        },
+        "registrationStatus": {
+          "type": "string",
+          "enum": ["Registered", "Checked In", "Withdrawn"]
+        },
+        "problemCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "partitionId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "shortlisted": {
+          "type": "boolean"
+        },
+        "assignedJudgeEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of verified judge emails permitted to evaluate this team."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "members",
+        "registrationStatus",
+        "problemCode",
+        "partitionId",
+        "shortlisted",
+        "assignedJudgeEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProblemStatement": {
+      "title": "ProblemStatement",
+      "description": "Problem statement bank entry with unique AP-XX code and optional team assignment.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^AP-[0-9]{2,4}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "domain": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "assignedTeamId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "allowedJudgeEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of active judge emails allowed to view statements."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "title",
+        "domain",
+        "description",
+        "assignedTeamId",
+        "allowedJudgeEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AllocationHistoryEntry": {
+      "title": "AllocationHistoryEntry",
+      "description": "Immutable record of problem statement chit assignment and reassignment history.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "previousProblemCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "newProblemCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "teamId",
+        "previousProblemCode",
+        "newProblemCode",
+        "actorEmail",
+        "reason",
+        "createdAt"
+      ]
+    },
+    "Judge": {
+      "title": "Judge",
+      "description": "Configurable active/inactive judge account with username/password credentials or verified email.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["j1", "j2"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9._\\-]*$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "shortName", "role", "username", "email", "uid", "active", "updatedAt"]
+    },
+    "Partition": {
+      "title": "Partition",
+      "description": "Round 1 sequential partition assigned to one active judge.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["p1", "p2"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "judgeId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "judgeEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "judgeId", "judgeEmail", "updatedAt"]
+    },
+    "EvaluationRecord": {
+      "title": "EvaluationRecord",
+      "description": "Independent per-judge evaluation record for Round 1 or Round 2.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "round": {
+          "type": "string",
+          "enum": ["round1", "round2"]
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^AG-[0-9]{2,4}$"
+        },
+        "judgeId": {
+          "type": "string",
+          "enum": ["j1", "j2"]
+        },
+        "judgeEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Submitted"]
+        },
+        "scores": {
+          "type": "object",
+          "description": "Criterion scores for the respective round."
+        },
+        "total": {
+          "type": "number"
+        },
+        "recommendation": {
+          "type": "string",
+          "enum": ["Shortlist", "Hold", "Do Not Shortlist", ""]
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "round",
+        "teamId",
+        "judgeId",
+        "judgeEmail",
+        "status",
+        "scores",
+        "total",
+        "recommendation",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only governance audit trail for round lifecycle locks, overrides, exceptions, and reopenings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "start_round1",
+            "complete_round1",
+            "override_complete_round1",
+            "reopen_round1",
+            "start_round2",
+            "complete_round2",
+            "reopen_round2",
+            "set_round2_mode",
+            "publish_final_results",
+            "confirm_shortlist"
+          ]
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "action", "actorEmail", "reason", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts verified by UID."
+    },
+    "/eventConfig/public": {
+      "schema": { "$ref": "#/entities/EventPublicConfig" },
+      "description": "Publicly readable DATAVERSE — AGENTOPS event metadata and published standings."
+    },
+    "/eventState/current": {
+      "schema": { "$ref": "#/entities/EventState" },
+      "description": "Round lifecycle locks, Round 1 mode, shortlist state, and Round 2 scoring mode."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SequenceCounter" },
+      "description": "Atomic sequence counters for Team IDs and Problem Codes."
+    },
+    "/publicTeams/{teamId}": {
+      "schema": { "$ref": "#/entities/PublicTeamCard" },
+      "description": "Sanitized public team roster without student PII."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Persistent team records including student names and round assignments."
+    },
+    "/problemStatements/{problemCode}": {
+      "schema": { "$ref": "#/entities/ProblemStatement" },
+      "description": "Problem statement bank and assignment mapping."
+    },
+    "/allocationHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/AllocationHistoryEntry" },
+      "description": "Append-only problem statement assignment and reassignment history."
+    },
+    "/judges/{judgeId}": {
+      "schema": { "$ref": "#/entities/Judge" },
+      "description": "Configured judges (j1, j2) with verified sign-in emails."
+    },
+    "/partitions/{partitionId}": {
+      "schema": { "$ref": "#/entities/Partition" },
+      "description": "Round 1 partitions (p1, p2) mapped to active judges."
+    },
+    "/evaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/EvaluationRecord" },
+      "description": "Private per-judge Round 1 and Round 2 evaluations."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only admin audit log with zero judge access."
+    }
+  }
+}

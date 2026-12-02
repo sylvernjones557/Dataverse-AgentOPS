@@ -3,19 +3,48 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { Loader2 } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { EvaluationProvider, useEvaluation } from './context/EvaluationContext';
 import { FinalResultsView } from './views/FinalResultsView';
+import { LandingPageView } from './views/LandingPageView';
 import { OverviewView } from './views/OverviewView';
 import { PartitionsView } from './views/PartitionsView';
 import { ProgressView } from './views/ProgressView';
 import { Round1EvaluationView } from './views/Round1EvaluationView';
 import { Round2AgentXecView } from './views/Round2AgentXecView';
+import { SettingsView } from './views/SettingsView';
 import { ShortlistingView } from './views/ShortlistingView';
 import { TeamsView } from './views/TeamsView';
 
 function WorkspaceRouter() {
-  const { activeView } = useEvaluation();
+  const {
+    authLoading,
+    authRole,
+    activeWorkspaceRole,
+    activeView,
+    publicConfig,
+  } = useEvaluation();
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-background text-on-background flex items-center justify-center">
+        <div className="apple-glass rounded-[16px] px-6 py-4 flex items-center gap-3">
+          <Loader2 className="w-4 h-4 text-[#0A84FF] motion-safe:animate-spin" />
+          <span className="text-[14px] font-medium text-text-secondary">
+            Connecting to DATAVERSE — AGENTOPS
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authRole === 'public' || authRole === 'unauthorized' || !activeWorkspaceRole) {
+    return <LandingPageView />;
+  }
+
+  const isAdmin = activeWorkspaceRole === 'admin';
 
   const renderView = () => {
     switch (activeView) {
@@ -28,13 +57,19 @@ function WorkspaceRouter() {
       case 'progress':
         return <ProgressView />;
       case 'partitions':
-        return <PartitionsView />;
+        return isAdmin ? <PartitionsView /> : <OverviewView />;
       case 'shortlisting':
-        return <ShortlistingView />;
+        return isAdmin ? <ShortlistingView /> : <OverviewView />;
       case 'agentxec':
         return <Round2AgentXecView />;
       case 'final-results':
-        return <FinalResultsView />;
+        return isAdmin || publicConfig.finalResultsPublished ? (
+          <FinalResultsView />
+        ) : (
+          <OverviewView />
+        );
+      case 'settings':
+        return isAdmin ? <SettingsView /> : <OverviewView />;
     }
   };
 
@@ -45,14 +80,18 @@ function WorkspaceRouter() {
     activeView === 'evaluate-r1'
       ? 'Teams'
       : activeView === 'agentxec'
-      ? 'Shortlist'
+      ? isAdmin
+        ? 'Shortlist'
+        : 'Overview'
       : undefined;
 
   const mobileBackTarget =
     activeView === 'evaluate-r1'
       ? 'teams'
       : activeView === 'agentxec'
-      ? 'shortlisting'
+      ? isAdmin
+        ? 'shortlisting'
+        : 'overview'
       : undefined;
 
   const mobileHeaderTitle =
@@ -76,8 +115,10 @@ function WorkspaceRouter() {
 
 export default function App() {
   return (
-    <EvaluationProvider>
-      <WorkspaceRouter />
-    </EvaluationProvider>
+    <ErrorBoundary>
+      <EvaluationProvider>
+        <WorkspaceRouter />
+      </EvaluationProvider>
+    </ErrorBoundary>
   );
 }

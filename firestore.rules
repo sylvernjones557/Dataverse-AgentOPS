@@ -1,0 +1,432 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedGoogleUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 200;
+    }
+
+    function isJudgeUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 200
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'password'
+        );
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAdmin() {
+      return isVerifiedGoogleUser() && (
+        userEmail() == 'sylvesterjones557@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Entity validators
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEventPublicConfig(data) {
+      return data.keys().hasAll([
+          'eventTitle', 'eventSubtitle', 'description', 'dateLabel', 'timeLabel',
+          'venue', 'eventStartIso', 'eventEndIso', 'round1Status', 'round2Status',
+          'finalResultsPublished', 'publishedStandings', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventTitle', 'eventSubtitle', 'description', 'dateLabel', 'timeLabel',
+          'venue', 'eventStartIso', 'eventEndIso', 'round1Status', 'round2Status',
+          'finalResultsPublished', 'publishedStandings', 'updatedAt',
+          'round1DurationMinutes', 'round2DurationMinutes', 'round1EndsAtIso',
+          'round2EndsAtIso', 'activeRoundCountdownEndsAtIso', 'activeCountdownLabel'
+        ])
+        && data.eventTitle is string && data.eventTitle.size() >= 1 && data.eventTitle.size() <= 120
+        && data.eventSubtitle is string && data.eventSubtitle.size() <= 240
+        && data.description is string && data.description.size() <= 1200
+        && data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 80
+        && data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 80
+        && data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 160
+        && data.eventStartIso is string && data.eventStartIso.size() <= 64
+        && data.eventEndIso is string && data.eventEndIso.size() <= 64
+        && data.round1Status in ['not_started', 'in_progress', 'completed']
+        && data.round2Status in ['not_started', 'in_progress', 'completed']
+        && data.finalResultsPublished is bool
+        && data.publishedStandings is list && data.publishedStandings.size() <= 100
+        && (!('round1DurationMinutes' in data) || (data.round1DurationMinutes is int && data.round1DurationMinutes >= 1 && data.round1DurationMinutes <= 360))
+        && (!('round2DurationMinutes' in data) || (data.round2DurationMinutes is int && data.round2DurationMinutes >= 1 && data.round2DurationMinutes <= 360))
+        && (!('round1EndsAtIso' in data) || (data.round1EndsAtIso is string && data.round1EndsAtIso.size() <= 64))
+        && (!('round2EndsAtIso' in data) || (data.round2EndsAtIso is string && data.round2EndsAtIso.size() <= 64))
+        && (!('activeRoundCountdownEndsAtIso' in data) || (data.activeRoundCountdownEndsAtIso is string && data.activeRoundCountdownEndsAtIso.size() <= 64))
+        && (!('activeCountdownLabel' in data) || (data.activeCountdownLabel is string && data.activeCountdownLabel.size() <= 64))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventState(data) {
+      return data.keys().hasAll([
+          'round1Status', 'round2Status', 'finalResultsPublished',
+          'partitionMode', 'partitionCount', 'shortlistConfirmed',
+          'round2ScoringMode', 'round2ExceptionJudgeId', 'activeJudgeEmails', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'round1Status', 'round2Status', 'finalResultsPublished',
+          'partitionMode', 'partitionCount', 'shortlistConfirmed',
+          'round2ScoringMode', 'round2ExceptionJudgeId', 'activeJudgeEmails', 'updatedAt'
+        ])
+        && data.round1Status in ['not_started', 'in_progress', 'completed']
+        && data.round2Status in ['not_started', 'in_progress', 'completed']
+        && data.finalResultsPublished is bool
+        && data.partitionMode in ['enabled', 'disabled']
+        && data.partitionCount is int && data.partitionCount >= 1 && data.partitionCount <= 2
+        && data.shortlistConfirmed is bool
+        && data.round2ScoringMode in ['normal_two_judge', 'single_judge_exception']
+        && data.round2ExceptionJudgeId is string && data.round2ExceptionJudgeId.size() <= 16
+        && data.activeJudgeEmails is list && data.activeJudgeEmails.size() <= 2
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['nextNumber', 'updatedAt'])
+        && data.keys().hasOnly(['nextNumber', 'updatedAt'])
+        && data.nextNumber is int && data.nextNumber >= 1 && data.nextNumber <= 9999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicTeam(data) {
+      return data.keys().hasAll(['teamId', 'name', 'initials', 'registrationStatus', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly(['teamId', 'name', 'initials', 'registrationStatus', 'isPublic', 'updatedAt'])
+        && data.teamId is string && data.teamId.size() >= 4 && data.teamId.size() <= 24 && data.teamId.matches('^AG-[0-9]{2,4}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && data.registrationStatus in ['Registered', 'Checked In', 'Withdrawn']
+        && data.isPublic is bool && data.isPublic == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'members', 'registrationStatus', 'problemCode',
+          'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'collegeName', 'members', 'registrationStatus', 'problemCode',
+          'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 4 && data.id.size() <= 24 && data.id.matches('^AG-[0-9]{2,4}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() >= 1 && data.collegeName.size() <= 160))
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= 3 && data.members[0] is string
+        && data.registrationStatus in ['Registered', 'Checked In', 'Withdrawn']
+        && data.problemCode is string && data.problemCode.size() <= 24
+        && data.partitionId is string && data.partitionId.size() <= 16
+        && data.shortlisted is bool
+        && data.assignedJudgeEmails is list && data.assignedJudgeEmails.size() <= 2
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProblemStatement(data) {
+      return data.keys().hasAll([
+          'code', 'title', 'domain', 'description', 'assignedTeamId',
+          'allowedJudgeEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'title', 'domain', 'description', 'assignedTeamId',
+          'allowedJudgeEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 24 && data.code.matches('^AP-[0-9]{2,4}$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.domain is string && data.domain.size() <= 80
+        && data.description is string && data.description.size() <= 2000
+        && data.assignedTeamId is string && data.assignedTeamId.size() <= 24
+        && data.allowedJudgeEmails is list && data.allowedJudgeEmails.size() <= 2
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAllocationHistory(data) {
+      return data.keys().hasAll([
+          'id', 'teamId', 'previousProblemCode', 'newProblemCode',
+          'actorEmail', 'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'teamId', 'previousProblemCode', 'newProblemCode',
+          'actorEmail', 'reason', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 24
+        && data.previousProblemCode is string && data.previousProblemCode.size() <= 24
+        && data.newProblemCode is string && data.newProblemCode.size() <= 24
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJudge(data) {
+      return data.keys().hasAll(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'updatedAt'])
+        && data.id in ['j1', 'j2']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40
+        && data.role is string && data.role.size() <= 100
+        && data.username is string && data.username.size() <= 60 && data.username.matches('^[a-zA-Z0-9._\\-]*$')
+        && data.email is string && data.email.size() <= 200
+        && data.uid is string && data.uid.size() <= 128
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartition(data) {
+      return data.keys().hasAll(['id', 'name', 'judgeId', 'judgeEmail', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'judgeId', 'judgeEmail', 'updatedAt'])
+        && data.id in ['p1', 'p2']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.judgeId is string && data.judgeId.size() <= 16
+        && data.judgeEmail is string && data.judgeEmail.size() <= 200
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRound1ScoresMap(scores) {
+      return scores is map
+        && scores.keys().hasAll(['understanding', 'architecture', 'logic', 'feasibility', 'clarity'])
+        && scores.keys().hasOnly(['understanding', 'architecture', 'logic', 'feasibility', 'clarity'])
+        && scores.understanding is number && scores.understanding >= 0 && scores.understanding <= 10
+        && scores.architecture is number && scores.architecture >= 0 && scores.architecture <= 15
+        && scores.logic is number && scores.logic >= 0 && scores.logic <= 10
+        && scores.feasibility is number && scores.feasibility >= 0 && scores.feasibility <= 10
+        && scores.clarity is number && scores.clarity >= 0 && scores.clarity <= 5;
+    }
+
+    function isValidRound2ScoresMap(scores) {
+      return scores is map
+        && scores.keys().hasAll(['implementation', 'orchestration', 'effectiveness', 'execution', 'demo', 'innovation'])
+        && scores.keys().hasOnly(['implementation', 'orchestration', 'effectiveness', 'execution', 'demo', 'innovation'])
+        && scores.implementation is number && scores.implementation >= 0 && scores.implementation <= 15
+        && scores.orchestration is number && scores.orchestration >= 0 && scores.orchestration <= 10
+        && scores.effectiveness is number && scores.effectiveness >= 0 && scores.effectiveness <= 10
+        && scores.execution is number && scores.execution >= 0 && scores.execution <= 5
+        && scores.demo is number && scores.demo >= 0 && scores.demo <= 5
+        && scores.innovation is number && scores.innovation >= 0 && scores.innovation <= 5;
+    }
+
+    function isValidEvaluation(data) {
+      return data.keys().hasAll([
+          'id', 'round', 'teamId', 'judgeId', 'judgeEmail',
+          'status', 'scores', 'total', 'recommendation', 'remarks',
+          'createdAt', 'updatedAt', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'round', 'teamId', 'judgeId', 'judgeEmail',
+          'status', 'scores', 'total', 'recommendation', 'remarks',
+          'createdAt', 'updatedAt', 'submittedAt'
+        ])
+        && isValidId(data.id)
+        && data.round in ['round1', 'round2']
+        && data.teamId is string && data.teamId.matches('^AG-[0-9]{2,4}$')
+        && data.judgeId in ['j1', 'j2']
+        && ((data.round == 'round1' && data.id == 'r1_' + data.teamId + '_' + data.judgeId)
+          || (data.round == 'round2' && data.id == 'r2_' + data.teamId + '_' + data.judgeId))
+        && data.judgeEmail is string && data.judgeEmail.size() >= 3 && data.judgeEmail.size() <= 200
+        && data.status in ['Draft', 'Submitted']
+        && ((data.round == 'round1' && isValidRound1ScoresMap(data.scores))
+          || (data.round == 'round2' && isValidRound2ScoresMap(data.scores)))
+        && data.total is number && data.total >= 0 && data.total <= 50
+        && data.recommendation in ['Shortlist', 'Hold', 'Do Not Shortlist', '']
+        && data.remarks is string && data.remarks.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (data.submittedAt == null || data.submittedAt is timestamp);
+    }
+
+    function isJudgePermittedToEvaluate(data) {
+      let judgeDoc = get(/databases/$(database)/documents/judges/$(data.judgeId)).data;
+      let stateDoc = get(/databases/$(database)/documents/eventState/current).data;
+      let teamDoc = get(/databases/$(database)/documents/teams/$(data.teamId)).data;
+      return data.judgeEmail == userEmail()
+        && judgeDoc.email == userEmail()
+        && (!('uid' in judgeDoc) || judgeDoc.uid == '' || judgeDoc.uid == request.auth.uid)
+        && judgeDoc.active == true
+        && teamDoc.registrationStatus != 'Withdrawn'
+        && (
+          (data.round == 'round1'
+            && stateDoc.round1Status == 'in_progress'
+            && userEmail() in teamDoc.assignedJudgeEmails)
+          || (data.round == 'round2'
+            && stateDoc.round2Status == 'in_progress'
+            && teamDoc.shortlisted == true
+            && userEmail() in stateDoc.activeJudgeEmails
+            && (stateDoc.round2ScoringMode == 'normal_two_judge' || stateDoc.round2ExceptionJudgeId == data.judgeId))
+        );
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'actorEmail', 'reason', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'action', 'actorEmail', 'reason', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && data.action in [
+          'start_round1', 'stop_reset_round1', 'complete_round1', 'override_complete_round1',
+          'reopen_round1', 'start_round2', 'stop_reset_round2', 'complete_round2',
+          'reopen_round2', 'set_round2_mode', 'publish_final_results', 'confirm_shortlist'
+        ]
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 800
+        && data.details is string && data.details.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    // Connection probe
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // Collections
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedGoogleUser() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == adminUid && incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(adminUid) && isAdmin() && adminUid != request.auth.uid;
+    }
+
+    match /eventConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if false;
+      allow create: if isValidId(configId) && configId == 'public' && isAdmin() && isValidEventPublicConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && configId == 'public' && isAdmin() && isValidEventPublicConfig(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /eventState/{stateId} {
+      allow get: if isValidId(stateId) && stateId == 'current' && (isAdmin() || (resource != null && isJudgeUser() && userEmail() in existing().activeJudgeEmails));
+      allow list: if false;
+      allow create: if isValidId(stateId) && stateId == 'current' && isAdmin() && isValidEventState(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(stateId) && stateId == 'current' && isAdmin() && isValidEventState(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isAdmin();
+      allow list: if false;
+      allow create: if isValidId(counterId) && (counterId == 'teamSeq' || counterId == 'problemSeq') && isAdmin() && isValidCounter(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(counterId) && (counterId == 'teamSeq' || counterId == 'problemSeq') && isAdmin() && isValidCounter(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /publicTeams/{teamId} {
+      allow get: if isValidId(teamId);
+      allow list: if isAdmin() || resource.data.isPublic == true;
+      allow create: if isValidId(teamId) && isAdmin() && isValidPublicTeam(incoming()) && incoming().teamId == teamId && incoming().updatedAt == request.time;
+      allow update: if isValidId(teamId) && isAdmin() && isValidPublicTeam(incoming()) && incoming().teamId == existing().teamId && incoming().updatedAt == request.time;
+      allow delete: if isValidId(teamId) && isAdmin();
+    }
+
+    match /teams/{teamId} {
+      allow get: if isValidId(teamId) && (isAdmin() || (resource != null && isJudgeUser() && userEmail() in existing().assignedJudgeEmails));
+      allow list: if isAdmin() || (isJudgeUser() && userEmail() in resource.data.assignedJudgeEmails);
+      allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming()) && 'collegeName' in incoming() && incoming().id == teamId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(teamId) && isAdmin() && isValidTeam(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(teamId) && isAdmin();
+    }
+
+    match /problemStatements/{problemCode} {
+      allow get: if isValidId(problemCode) && (isAdmin() || (resource != null && isJudgeUser() && userEmail() in existing().allowedJudgeEmails));
+      allow list: if isAdmin() || (isJudgeUser() && userEmail() in resource.data.allowedJudgeEmails);
+      allow create: if isValidId(problemCode) && isAdmin() && isValidProblemStatement(incoming()) && incoming().code == problemCode && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(problemCode) && isAdmin() && isValidProblemStatement(incoming()) && incoming().code == existing().code && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(problemCode) && isAdmin();
+    }
+
+    match /allocationHistory/{entryId} {
+      allow get: if isValidId(entryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(entryId) && isAdmin() && isValidAllocationHistory(incoming()) && incoming().id == entryId && incoming().actorEmail == userEmail() && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /judges/{judgeId} {
+      allow get: if isValidId(judgeId) && (isAdmin() || (resource != null && isJudgeUser() && existing().email == userEmail()));
+      allow list: if isAdmin() || (isJudgeUser() && resource.data.email == userEmail());
+      allow create: if isValidId(judgeId) && isAdmin() && isValidJudge(incoming()) && incoming().id == judgeId && incoming().updatedAt == request.time;
+      allow update: if isValidId(judgeId) && isAdmin() && isValidJudge(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /partitions/{partitionId} {
+      allow get: if isValidId(partitionId) && (isAdmin() || (resource != null && isJudgeUser() && existing().judgeEmail == userEmail()));
+      allow list: if isAdmin() || (isJudgeUser() && resource.data.judgeEmail == userEmail());
+      allow create: if isValidId(partitionId) && isAdmin() && isValidPartition(incoming()) && incoming().id == partitionId && incoming().updatedAt == request.time;
+      allow update: if isValidId(partitionId) && isAdmin() && isValidPartition(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if isValidId(partitionId) && isAdmin();
+    }
+
+    match /evaluations/{evalId} {
+      allow get: if isValidId(evalId) && (isAdmin() || (resource != null && isJudgeUser() && existing().judgeEmail == userEmail()));
+      allow list: if isAdmin() || (isJudgeUser() && resource.data.judgeEmail == userEmail());
+      allow create: if isValidId(evalId)
+        && isJudgeUser()
+        && isValidEvaluation(incoming())
+        && incoming().id == evalId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isJudgePermittedToEvaluate(incoming());
+      allow update: if isValidId(evalId)
+        && isJudgeUser()
+        && isValidEvaluation(incoming())
+        && incoming().id == existing().id
+        && incoming().round == existing().round
+        && incoming().teamId == existing().teamId
+        && incoming().judgeId == existing().judgeId
+        && incoming().judgeEmail == existing().judgeEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'scores', 'total', 'recommendation', 'remarks', 'updatedAt', 'submittedAt'
+        ])
+        && isJudgePermittedToEvaluate(incoming());
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAuditLog(incoming()) && incoming().id == logId && incoming().actorEmail == userEmail() && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

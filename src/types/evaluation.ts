@@ -6,11 +6,16 @@ export type ViewId =
   | 'partitions'
   | 'shortlisting'
   | 'agentxec'
-  | 'final-results';
+  | 'final-results'
+  | 'settings';
 
 export type RoundPhase = 'round1' | 'round2';
-
-export type EvaluationStatus = 'Pending' | 'Draft' | 'Evaluated';
+export type RoundLifecycleStatus = 'not_started' | 'in_progress' | 'completed';
+export type PartitionMode = 'enabled' | 'disabled';
+export type Round2ScoringMode = 'normal_two_judge' | 'single_judge_exception';
+export type RegistrationStatus = 'Registered' | 'Checked In' | 'Withdrawn';
+export type EvaluationRecordStatus = 'Draft' | 'Submitted';
+export type RecommendationOption = 'Shortlist' | 'Hold' | 'Do Not Shortlist' | '';
 
 export interface CriterionDef {
   key: string;
@@ -53,48 +58,160 @@ export interface Round2Scores {
   innovation: number;
 }
 
+export interface PublishedStandingEntry {
+  rank: number;
+  teamId: string;
+  teamName: string;
+  problemCode: string;
+  round1Score: number;
+  round2Score: number;
+  finalScore: number;
+  scoringMode: Round2ScoringMode;
+}
+
+export interface EventPublicConfig {
+  eventTitle: string;
+  eventSubtitle: string;
+  description: string;
+  dateLabel: string;
+  timeLabel: string;
+  venue: string;
+  eventStartIso: string;
+  eventEndIso: string;
+  round1Status: RoundLifecycleStatus;
+  round2Status: RoundLifecycleStatus;
+  finalResultsPublished: boolean;
+  publishedStandings: PublishedStandingEntry[];
+  round1DurationMinutes?: number;
+  round2DurationMinutes?: number;
+  round1EndsAtIso?: string;
+  round2EndsAtIso?: string;
+  activeRoundCountdownEndsAtIso?: string;
+  activeCountdownLabel?: string;
+  updatedAt?: unknown;
+}
+
+export interface EventState {
+  round1Status: RoundLifecycleStatus;
+  round2Status: RoundLifecycleStatus;
+  finalResultsPublished: boolean;
+  partitionMode: PartitionMode;
+  partitionCount: number; // 1 or 2
+  shortlistConfirmed: boolean;
+  round2ScoringMode: Round2ScoringMode;
+  round2ExceptionJudgeId: string; // 'j1' | 'j2' | ''
+  activeJudgeEmails: string[];
+  updatedAt?: unknown;
+}
+
+export interface PublicTeamCard {
+  teamId: string;
+  name: string;
+  initials: string;
+  registrationStatus: RegistrationStatus;
+  isPublic?: boolean;
+  updatedAt?: unknown;
+}
+
 export interface Team {
   id: string; // e.g., AG-01
-  problemCode: string; // e.g., AP-01
   name: string;
-  members: string[];
-  partitionId: string; // e.g., p1
-  round1Status: EvaluationStatus;
-  round1Scores: Round1Scores;
-  round1Remarks: string;
+  collegeName?: string;
+  members: string[]; // 1 to 3 student names
+  registrationStatus: RegistrationStatus;
+  problemCode: string; // e.g., AP-01 or ''
+  partitionId: string; // 'p1' | 'p2' | ''
   shortlisted: boolean;
-  round2Status: EvaluationStatus;
-  round2Scores: Round2Scores;
-  round2Remarks: string;
+  assignedJudgeEmails: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ProblemStatement {
+  code: string; // e.g., AP-01
+  title: string;
+  domain: string;
+  description: string;
+  assignedTeamId: string; // '' if unassigned
+  allowedJudgeEmails: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AllocationHistoryEntry {
+  id: string;
+  teamId: string;
+  previousProblemCode: string;
+  newProblemCode: string;
+  actorEmail: string;
+  reason: string;
+  createdAt?: unknown;
 }
 
 export interface Judge {
-  id: string;
+  id: 'j1' | 'j2';
   name: string;
   shortName: string;
   role: string;
+  username: string;
+  email: string;
+  uid: string;
+  active: boolean;
+  updatedAt?: unknown;
 }
 
 export interface Partition {
-  id: string;
-  name: string; // Partition 1
+  id: 'p1' | 'p2';
+  name: string;
   judgeId: string;
+  judgeEmail: string;
+  updatedAt?: unknown;
 }
 
-export interface ActivityItem {
+export interface EvaluationRecord {
+  id: string; // r1_AG-01_j1 or r2_AG-01_j1
+  round: RoundPhase;
+  teamId: string;
+  judgeId: 'j1' | 'j2';
+  judgeEmail: string;
+  status: EvaluationRecordStatus;
+  scores: Round1Scores | Round2Scores;
+  total: number;
+  recommendation: RecommendationOption;
+  remarks: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  submittedAt: unknown;
+}
+
+export type AuditActionType =
+  | 'start_round1'
+  | 'stop_reset_round1'
+  | 'complete_round1'
+  | 'override_complete_round1'
+  | 'reopen_round1'
+  | 'start_round2'
+  | 'stop_reset_round2'
+  | 'complete_round2'
+  | 'reopen_round2'
+  | 'set_round2_mode'
+  | 'publish_final_results'
+  | 'confirm_shortlist';
+
+export interface AuditLogEntry {
   id: string;
-  type: 'success' | 'primary' | 'warning' | 'neutral';
-  title: string;
-  teamId?: string;
-  subtitle: string;
-  timestampLabel: string;
+  action: AuditActionType;
+  actorEmail: string;
+  reason: string;
+  details: string;
+  createdAt?: unknown;
 }
 
-export interface EvaluationState {
-  activeRound: RoundPhase;
-  shortlistConfirmed: boolean;
-  teams: Team[];
-  judges: Judge[];
-  partitions: Partition[];
-  activities: ActivityItem[];
+export interface AdminUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  createdAt?: unknown;
 }
+
+export type AuthRole = 'public' | 'admin' | 'judge' | 'unauthorized';
