@@ -303,7 +303,8 @@ service cloud.firestore {
         && data.action in [
           'start_round1', 'stop_reset_round1', 'complete_round1', 'override_complete_round1',
           'reopen_round1', 'start_round2', 'stop_reset_round2', 'complete_round2',
-          'reopen_round2', 'set_round2_mode', 'publish_final_results', 'confirm_shortlist'
+          'reopen_round2', 'set_round2_mode', 'publish_final_results', 'confirm_shortlist',
+          'save_evaluation_draft', 'submit_evaluation', 'reopen_evaluation', 'sign_in'
         ]
         && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 800
@@ -428,7 +429,7 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidId(logId) && isAdmin() && isValidAuditLog(incoming()) && incoming().id == logId && incoming().actorEmail == userEmail() && incoming().createdAt == request.time;
+      allow create: if isValidId(logId) && (isAdmin() || isJudgeUser()) && isValidAuditLog(incoming()) && incoming().id == logId && incoming().actorEmail == userEmail() && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
   }

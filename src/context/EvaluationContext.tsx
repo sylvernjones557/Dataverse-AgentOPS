@@ -2283,6 +2283,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             : `Draft saved for ${params.teamId}`,
           params.status === 'Submitted' ? 'success' : 'info'
         );
+        await writeAuditEntry(
+          params.status === 'Submitted' ? 'submit_evaluation' : 'save_evaluation_draft',
+          `${params.round.toUpperCase()} · ${params.teamId} · ${params.judgeId.toUpperCase()}`,
+          `${params.status} — total ${total} by ${judgeEmail}`
+        );
       } catch (err) {
         handleFirestoreError(
           err,
@@ -2291,7 +2296,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         );
       }
     },
-    [judges, matchedJudge, evaluations, showToast]
+    [judges, matchedJudge, evaluations, showToast, writeAuditEntry]
   );
 
   const saveRound1Draft = useCallback(

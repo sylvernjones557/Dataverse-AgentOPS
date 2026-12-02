@@ -198,7 +198,11 @@ export type AuditActionType =
   | 'reopen_round2'
   | 'set_round2_mode'
   | 'publish_final_results'
-  | 'confirm_shortlist';
+  | 'confirm_shortlist'
+  | 'save_evaluation_draft'
+  | 'submit_evaluation'
+  | 'reopen_evaluation'
+  | 'sign_in';
 
 export interface AuditLogEntry {
   id: string;
