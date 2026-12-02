@@ -885,7 +885,7 @@ export function LandingPageView() {
           {/* SECTION 03 — PURE BLACK WEBGL SCRUB ORB HERO */}
           <section
             id="overview"
-            className="relative w-full h-[calc(100svh-56px)] min-h-[640px] lg:h-[calc(100svh-64px)] lg:min-h-[680px] bg-[#000000] border-b border-white/[0.08] overflow-hidden"
+            className="relative w-full h-[calc(100svh-56px)] min-h-[640px] lg:h-[calc(100svh-64px)] lg:min-h-[680px] bg-transparent border-b border-white/[0.04] overflow-hidden"
           >
             {/* Full-Viewport Live Procedural WebGL Sphere + Scrub Timeline */}
             <ScrubOrbHero />

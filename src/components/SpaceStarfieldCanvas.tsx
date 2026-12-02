@@ -13,6 +13,7 @@ interface Star {
   phaseB: number;
   hue: 'white' | 'cool' | 'warm';
   bright: boolean;
+  depth: number;
 }
 
 export function SpaceStarfieldCanvas({ className = '' }: { className?: string }) {
@@ -29,35 +30,44 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
 
     let width = window.innerWidth;
     let height = window.innerHeight;
+    let scrollY = window.scrollY || 0;
     let stars: Star[] = [];
 
     const hash = (n: number) => {
       const x = Math.sin(n) * 43758.5453123;
       return x - Math.floor(x);
     };
+    const wrap = (value: number, max: number) => ((value % max) + max) % max;
 
     const buildStars = () => {
-      const count = Math.min(210, Math.max(90, Math.floor((width * height) / 9000)));
+      const count = Math.min(280, Math.max(130, Math.floor((width * height) / 7000)));
       stars = Array.from({ length: count }, (_, idx) => {
         const r1 = hash(idx * 127.1 + 311.7);
         const r2 = hash(idx * 269.5 + 183.3);
         const r3 = hash(idx * 419.2 + 97.1);
         const r4 = hash(idx * 547.3 + 41.9);
-        const bright = r3 > 0.88;
+        const r5 = hash(idx * 613.7 + 227.3);
+
+        // Three visual layers: far dust, mid field, near radiant stars.
+        const depth = r5;
+        const layer = depth < 0.45 ? 0 : depth < 0.82 ? 1 : 2;
+        const bright = layer === 2 && r3 > 0.45;
 
         return {
           x: r1 * width,
           y: r2 * height,
-          vx: (r3 - 0.5) * 0.18, // Infinite slow drifting roam velocity
-          vy: (r4 - 0.5) * 0.18,
-          r: bright ? 1.5 : r3 > 0.45 ? 1.0 : 0.65,
-          baseAlpha: bright ? 0.85 + r4 * 0.15 : 0.15 + r3 * 0.55,
-          speedA: 0.8 + r1 * 2.5,
-          speedB: 2.1 + r4 * 3.8,
+          vx: (r3 - 0.5) * (layer === 0 ? 0.07 : layer === 1 ? 0.13 : 0.21),
+          vy: (r4 - 0.5) * (layer === 0 ? 0.07 : layer === 1 ? 0.13 : 0.21),
+          r: layer === 0 ? 0.45 + r1 * 0.3 : layer === 1 ? 0.7 + r2 * 0.5 : 1.2 + r3 * 0.7,
+          baseAlpha:
+            layer === 0 ? 0.16 + r2 * 0.22 : layer === 1 ? 0.3 + r3 * 0.35 : 0.58 + r4 * 0.36,
+          speedA: 0.7 + r1 * 2.4,
+          speedB: 2.0 + r4 * 3.6,
           phaseA: r2 * Math.PI * 2,
           phaseB: r4 * Math.PI * 2,
-          hue: r4 > 0.78 ? 'cool' : r4 < 0.15 ? 'warm' : 'white',
+          hue: r4 > 0.8 ? 'cool' : r4 < 0.14 ? 'warm' : 'white',
           bright,
+          depth: layer === 0 ? 0.18 : layer === 1 ? 0.42 : 0.75,
         };
       });
     };
@@ -65,6 +75,7 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
+      scrollY = window.scrollY || 0;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -72,8 +83,13 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
       buildStars();
     };
 
+    const onScroll = () => {
+      scrollY = window.scrollY || 0;
+    };
+
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('scroll', onScroll, { passive: true });
 
     let rafId = 0;
     const t0 = performance.now();
@@ -83,21 +99,18 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
       ctx.clearRect(0, 0, width, height);
 
       for (const s of stars) {
-        // Infinite roaming motion across screen boundaries
         if (!reduced) {
-          s.x += s.vx;
-          s.y += s.vy;
-          if (s.x < 0) s.x = width;
-          if (s.x > width) s.x = 0;
-          if (s.y < 0) s.y = height;
-          if (s.y > height) s.y = 0;
+          s.x = wrap(s.x + s.vx, width);
+          s.y = wrap(s.y + s.vy, height);
         }
 
-        // Deep dim-and-glow oscillation spanning from deep fade (0.08) to vibrant radiance (1.0)
+        // Parallax: near stars travel further as the page scrolls.
+        const y = wrap(s.y - scrollY * s.depth, height);
+
         const osc1 = Math.sin(timeSec * s.speedA + s.phaseA);
         const osc2 = Math.cos(timeSec * s.speedB + s.phaseB);
-        const twinkle = reduced ? 0.85 : 0.08 + 0.46 * (osc1 + 1) + 0.23 * (osc2 + 1);
-        const alpha = Math.min(1, Math.max(0.04, s.baseAlpha * twinkle));
+        const twinkle = reduced ? 0.9 : 0.14 + 0.42 * (osc1 + 1) + 0.22 * (osc2 + 1);
+        const alpha = Math.min(1, Math.max(0.05, s.baseAlpha * twinkle));
 
         const rgb =
           s.hue === 'cool'
@@ -107,36 +120,33 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
             : '255, 255, 255';
 
         if (s.bright) {
-          // Radiant star halo when glowing bright
-          const glowR = s.r * (3.8 + twinkle * 2.2);
-          const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, glowR);
+          const glowR = s.r * (3.2 + twinkle * 2.4);
+          const grad = ctx.createRadialGradient(s.x, y, 0, s.x, y, glowR);
           grad.addColorStop(0, `rgba(${rgb}, ${(alpha * 0.9).toFixed(3)})`);
-          grad.addColorStop(0.35, `rgba(${rgb}, ${(alpha * 0.25).toFixed(3)})`);
+          grad.addColorStop(0.35, `rgba(${rgb}, ${(alpha * 0.26).toFixed(3)})`);
           grad.addColorStop(1, `rgba(${rgb}, 0)`);
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(s.x, s.y, glowR, 0, Math.PI * 2);
+          ctx.arc(s.x, y, glowR, 0, Math.PI * 2);
           ctx.fill();
 
-          // 4-point starburst diffraction glint when star peaks in brightness
-          if (twinkle > 0.75) {
-            const flare = (twinkle - 0.75) * 4.0;
-            const len = 3.5 + flare * 4.2;
-            ctx.strokeStyle = `rgba(${rgb}, ${(alpha * 0.65 * flare).toFixed(3)})`;
+          if (twinkle > 0.85) {
+            const flare = (twinkle - 0.85) * 5.5;
+            const len = 3.5 + flare * 4.5;
+            ctx.strokeStyle = `rgba(${rgb}, ${(alpha * 0.6 * flare).toFixed(3)})`;
             ctx.lineWidth = 0.75;
             ctx.beginPath();
-            ctx.moveTo(s.x - len, s.y);
-            ctx.lineTo(s.x + len, s.y);
-            ctx.moveTo(s.x, s.y - len);
-            ctx.lineTo(s.x, s.y + len);
+            ctx.moveTo(s.x - len, y);
+            ctx.lineTo(s.x + len, y);
+            ctx.moveTo(s.x, y - len);
+            ctx.lineTo(s.x, y + len);
             ctx.stroke();
           }
         }
 
-        // Crisp luminous star core
         ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.arc(s.x, y, s.r, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -153,15 +163,12 @@ export function SpaceStarfieldCanvas({ className = '' }: { className?: string })
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('scroll', onScroll);
       motionQuery.removeEventListener('change', onMotionChange);
     };
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className={`pointer-events-none ${className}`}
-    />
+    <canvas ref={canvasRef} aria-hidden="true" className={`pointer-events-none ${className}`} />
   );
 }
