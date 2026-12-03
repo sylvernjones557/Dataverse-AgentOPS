@@ -4,6 +4,7 @@
  */
 
 import { Loader2 } from 'lucide-react';
+import { useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { AllTeamsView } from './views/AllTeamsView';
@@ -12,13 +13,25 @@ import { FinalResultsView } from './views/FinalResultsView';
 import { LandingPageView } from './views/LandingPageView';
 import { OverviewView } from './views/OverviewView';
 import { ProgressView } from './views/ProgressView';
+import { QrTeamRegistrationView } from './views/QrTeamRegistrationView';
 import { Round1EvaluationView } from './views/Round1EvaluationView';
 import { Round2AgentXecView } from './views/Round2AgentXecView';
 import { SettingsView } from './views/SettingsView';
 import { ShortlistingView } from './views/ShortlistingView';
 import { TeamsView } from './views/TeamsView';
 
+function readQrTokenFromUrl(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get('qr');
+    return val ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 function WorkspaceRouter() {
+  const [qrToken, setQrToken] = useState<string | null>(() => readQrTokenFromUrl());
   const {
     authLoading,
     authRole,
@@ -26,6 +39,24 @@ function WorkspaceRouter() {
     activeView,
     publicConfig,
   } = useEvaluation();
+
+  if (qrToken !== null) {
+    return (
+      <QrTeamRegistrationView
+        token={qrToken}
+        onExit={() => {
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('qr');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          } catch {
+            // ignore history error
+          }
+          setQrToken(null);
+        }}
+      />
+    );
+  }
 
   if (authLoading) {
     return (

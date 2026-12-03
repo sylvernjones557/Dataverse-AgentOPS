@@ -10,6 +10,8 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
+import { TeamOverviewModal } from '../components/TeamContactsView';
+import { Team } from '../types/evaluation';
 import {
   compareTeamIds,
   formatOrdinalRank,
@@ -22,6 +24,7 @@ import {
   buildAllTeamsReportWorkbooks,
   getRound1QualificationLabel,
 } from '../utils/reportExports';
+import { getTeamMemberContacts } from '../utils/teamContacts';
 
 type SortKey =
   | 'rank'
@@ -41,6 +44,7 @@ type QualificationFilter = 'all' | 'selected' | 'eliminated' | 'pending';
 export function AllTeamsView() {
   const {
     teams,
+    problemStatements,
     evaluations,
     eventState,
     judges,
@@ -57,6 +61,7 @@ export function AllTeamsView() {
     useState<QualificationFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('teamId');
   const [ascending, setAscending] = useState(true);
+  const [overviewTeam, setOverviewTeam] = useState<Team | null>(null);
 
   const collegeOptions = useMemo(() => {
     const map = new Map<string, { value: string; label: string; count: number }>();
@@ -174,6 +179,7 @@ export function AllTeamsView() {
         r.team.departmentName ?? '',
         r.team.problemCode,
         r.team.members.join(' '),
+        ...getTeamMemberContacts(r.team).flatMap((c) => [c.email, c.mobile]),
       ]
         .join(' ')
         .toLowerCase()
@@ -315,7 +321,7 @@ export function AllTeamsView() {
             All Teams — Master Sheet
           </h1>
           <p className="text-[13.5px] text-text-secondary">
-            Complete registered roster with department, college, assigned chit, dynamic judge scores (NIL if unsubmitted), round progression, and final standing.
+            Complete registered roster with student contact details, department, college, assigned chit, dynamic judge scores (NIL if unsubmitted), round progression, and final standing.
           </p>
         </div>
 
@@ -359,7 +365,7 @@ export function AllTeamsView() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Team ID, Name, Member, Department, College, or Problem Code..."
+              placeholder="Search Team ID, Name, Member, Email, Mobile, Department, College, or Problem Code..."
               className="flex-1 bg-transparent text-[13px] text-on-surface outline-none placeholder:text-[#98989D]"
             />
           </label>
@@ -490,6 +496,7 @@ export function AllTeamsView() {
                 {head('Team ID', 'teamId')}
                 {head('Team Name', 'name')}
                 {head('Member Names')}
+                {head('Contact Details')}
                 {head('Department', 'departmentName')}
                 {head('College', 'collegeName')}
                 {head('Assigned Problem', 'problemCode')}
@@ -524,11 +531,68 @@ export function AllTeamsView() {
                   </td>
 
                   <td className="px-3 py-2.5 font-medium text-on-surface min-w-[160px]">
-                    {row.team.name}
+                    <button
+                      type="button"
+                      onClick={() => setOverviewTeam(row.team)}
+                      className="text-left hover:text-[#64D2FF] hover:underline no-print"
+                      title="Click to view team overview & student contact details"
+                    >
+                      {row.team.name}
+                    </button>
+                    <span className="hidden print:inline">{row.team.name}</span>
                   </td>
 
                   <td className="px-3 py-2.5 text-text-secondary min-w-[190px]">
                     {row.team.members.join(', ') || '—'}
+                  </td>
+
+                  <td className="px-3 py-2.5 text-[11.5px] text-text-secondary min-w-[230px]">
+                    {(() => {
+                      const contacts = getTeamMemberContacts(row.team).filter(
+                        (c) => Boolean(c.email.trim() || c.mobile.trim())
+                      );
+                      if (contacts.length === 0) return '—';
+                      return (
+                        <div className="flex flex-col gap-1">
+                          {contacts.map((c, idx) => (
+                            <div key={idx} className="leading-snug">
+                              <span className="text-on-surface/90 font-medium">
+                                {c.name}:
+                              </span>{' '}
+                              {c.email && (
+                                <>
+                                  <a
+                                    href={`mailto:${c.email}`}
+                                    className="text-[#64D2FF] hover:underline break-all no-print"
+                                  >
+                                    {c.email}
+                                  </a>
+                                  <span className="hidden print:inline break-all">
+                                    {c.email}
+                                  </span>
+                                </>
+                              )}
+                              {c.email && c.mobile && (
+                                <span className="text-[#8E8E93]"> · </span>
+                              )}
+                              {c.mobile && (
+                                <>
+                                  <a
+                                    href={`tel:${c.mobile}`}
+                                    className="font-mono text-on-surface/90 hover:text-white whitespace-nowrap no-print"
+                                  >
+                                    {c.mobile}
+                                  </a>
+                                  <span className="hidden print:inline font-mono whitespace-nowrap">
+                                    {c.mobile}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   <td className="px-3 py-2.5 text-text-secondary whitespace-nowrap">
@@ -633,7 +697,7 @@ export function AllTeamsView() {
               ))}
               {visibleRows.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="px-3 py-10 text-center text-text-secondary">
+                  <td colSpan={14} className="px-3 py-10 text-center text-text-secondary">
                     No teams match the current filters.
                   </td>
                 </tr>
@@ -642,6 +706,16 @@ export function AllTeamsView() {
           </table>
         </div>
       </section>
+
+      <TeamOverviewModal
+        team={overviewTeam}
+        problem={problemStatements.find((p) => p.code === overviewTeam?.problemCode)}
+        onClose={() => setOverviewTeam(null)}
+        onOpenEvaluation={(team) =>
+          navigate(team.shortlisted ? 'agentxec' : 'evaluate-r1', team.id)
+        }
+        evaluationLabel={overviewTeam?.shortlisted ? 'Open Round 2 Review' : 'Open Round 1 Review'}
+      />
     </main>
   );
 }

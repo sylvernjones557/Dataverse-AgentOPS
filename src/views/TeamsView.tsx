@@ -1,20 +1,41 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
+  CheckCircle2,
   ChevronDown,
+  Clock,
+  Copy,
+  Eye,
   LayoutGrid,
   List,
+  Loader2,
   Pencil,
   Plus,
+  QrCode,
   Radio,
+  RefreshCw,
   Search,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useEvaluation } from '../context/EvaluationContext';
-import { ApplicationType, ProblemStatement, RegistrationStatus, Team } from '../types/evaluation';
+import {
+  ApplicationType,
+  ProblemStatement,
+  RegistrationStatus,
+  Team,
+  TeamMemberContact,
+} from '../types/evaluation';
 import { collegeDepartmentKey, isTeamEligible } from '../utils/teamEligibility';
+import {
+  getTeamMemberContacts,
+  isValidStudentEmail,
+  isValidStudentMobile,
+  sanitizeMemberContacts,
+} from '../utils/teamContacts';
 import {
   compareTeamIds,
   formatScore,
@@ -23,6 +44,9 @@ import {
   isPresenceLive,
 } from '../utils/scoring';
 import { AppleModal } from '../components/AppleModal';
+import { TeamOverviewModal } from '../components/TeamContactsView';
+
+const EMPTY_CONTACT: TeamMemberContact = { name: '', email: '', mobile: '' };
 
 export function TeamsView() {
   const {
@@ -35,12 +59,17 @@ export function TeamsView() {
     judgePresence,
     evaluations,
     problemStatements,
+    qrRegistrations,
     navigate,
     registerTeam,
     updateTeamDetails,
     deleteTeam,
     reviewTeamRegistration,
     assignProblemToTeam,
+    createQrRegistrationSession,
+    cancelQrRegistrationSession,
+    importQrRegistrationSession,
+    discardQrRegistrationSession,
     showToast,
   } = useEvaluation();
 
@@ -127,11 +156,15 @@ export function TeamsView() {
   const [departmentNameInput, setDepartmentNameInput] = useState('');
   const [applicationTypeInput, setApplicationTypeInput] = useState<ApplicationType>('online');
   const [, setDuplicateDepartmentAlert] = useState(false);
-  const [membersInput, setMembersInput] = useState<string[]>(['', '']);
+  const [membersInput, setMembersInput] = useState<TeamMemberContact[]>([
+    { ...EMPTY_CONTACT },
+    { ...EMPTY_CONTACT },
+  ]);
   const [regStatusInput, setRegStatusInput] =
     useState<RegistrationStatus>('Registered');
   const [problemCodeInput, setProblemCodeInput] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
+  const [overviewTeam, setOverviewTeam] = useState<Team | null>(null);
 
   const isDuplicateDepartmentInput = Boolean(
     collegeNameInput.trim() &&
@@ -155,6 +188,173 @@ export function TeamsView() {
   const [confirmReassign, setConfirmReassign] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [savingChit, setSavingChit] = useState(false);
+
+  // QR Code On-Spot Registration Modal
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [activeQrToken, setActiveQrToken] = useState<string | null>(null);
+  const [activeQrExpiresAtIso, setActiveQrExpiresAtIso] = useState<string>('');
+  const [qrCreating, setQrCreating] = useState(false);
+  const [qrSyncing, setQrSyncing] = useState(false);
+  const [qrCopied, setQrCopied] = useState(false);
+  const [qrTickMs, setQrTickMs] = useState(() => Date.now());
+  const [qrCompletedTeamId, setQrCompletedTeamId] = useState<string | null>(null);
+  const autoImportedTokenRef = useRef<string | null>(null);
+
+  const activeQrSession = useMemo(
+    () =>
+      activeQrToken
+        ? qrRegistrations.find((q) => q.token === activeQrToken) ?? null
+        : null,
+    [qrRegistrations, activeQrToken]
+  );
+
+  const pendingQrSubmissions = useMemo(
+    () =>
+      qrRegistrations.filter(
+        (q) =>
+          q.status === 'submitted' &&
+          q.submission !== null &&
+          q.token !== activeQrToken
+      ),
+    [qrRegistrations, activeQrToken]
+  );
+
+  useEffect(() => {
+    if (!qrModalOpen) return;
+    setQrTickMs(Date.now());
+    const id = window.setInterval(() => setQrTickMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [qrModalOpen]);
+
+  // Auto-sync the active QR session as soon as a student submits the public form
+  useEffect(() => {
+    if (!isAdmin || !qrModalOpen || !activeQrToken || !activeQrSession) return;
+    if (activeQrSession.status === 'imported' && activeQrSession.teamId) {
+      setQrCompletedTeamId(activeQrSession.teamId);
+      setQrSyncing(false);
+      return;
+    }
+    if (
+      activeQrSession.status === 'submitted' &&
+      autoImportedTokenRef.current !== activeQrToken
+    ) {
+      autoImportedTokenRef.current = activeQrToken;
+      setQrSyncing(true);
+      void importQrRegistrationSession(activeQrToken)
+        .then((newTeamId) => {
+          if (newTeamId) {
+            setQrCompletedTeamId(newTeamId);
+          }
+        })
+        .catch((err) => {
+          autoImportedTokenRef.current = null;
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not auto-sync QR registration.',
+            'warning'
+          );
+        })
+        .finally(() => {
+          setQrSyncing(false);
+        });
+    }
+  }, [
+    isAdmin,
+    qrModalOpen,
+    activeQrToken,
+    activeQrSession,
+    importQrRegistrationSession,
+    showToast,
+  ]);
+
+  const qrRemainingSec = useMemo(() => {
+    const iso = activeQrSession?.expiresAtIso || activeQrExpiresAtIso;
+    if (!iso) return 0;
+    return Math.max(0, Math.floor((Date.parse(iso) - qrTickMs) / 1000));
+  }, [activeQrSession?.expiresAtIso, activeQrExpiresAtIso, qrTickMs]);
+
+  const qrUrl = useMemo(() => {
+    if (!activeQrToken || typeof window === 'undefined') return '';
+    return `${window.location.origin}/?qr=${encodeURIComponent(activeQrToken)}`;
+  }, [activeQrToken]);
+
+  const isLocalPreviewHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.hostname.includes('ais-dev'));
+
+  const handleOpenQrModal = async () => {
+    setQrModalOpen(true);
+    setQrCreating(true);
+    setQrCompletedTeamId(null);
+    setQrCopied(false);
+    autoImportedTokenRef.current = null;
+    try {
+      const { token, expiresAtIso } = await createQrRegistrationSession();
+      setActiveQrToken(token);
+      setActiveQrExpiresAtIso(expiresAtIso);
+    } catch (err) {
+      setQrModalOpen(false);
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Unable to generate QR registration link.',
+        'warning'
+      );
+    } finally {
+      setQrCreating(false);
+    }
+  };
+
+  const handleRegenerateQr = async () => {
+    const prevToken = activeQrToken;
+    setQrCreating(true);
+    setQrCompletedTeamId(null);
+    setQrCopied(false);
+    autoImportedTokenRef.current = null;
+    try {
+      if (prevToken && activeQrSession?.status === 'open') {
+        await cancelQrRegistrationSession(prevToken);
+      }
+      const { token, expiresAtIso } = await createQrRegistrationSession();
+      setActiveQrToken(token);
+      setActiveQrExpiresAtIso(expiresAtIso);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to regenerate QR link.',
+        'warning'
+      );
+    } finally {
+      setQrCreating(false);
+    }
+  };
+
+  const handleCloseQrModal = async () => {
+    const tokenToClose = activeQrToken;
+    const isStillOpen = activeQrSession?.status === 'open';
+    setQrModalOpen(false);
+    setActiveQrToken(null);
+    setActiveQrExpiresAtIso('');
+    setQrCompletedTeamId(null);
+    setQrCopied(false);
+    autoImportedTokenRef.current = null;
+    if (tokenToClose && isStillOpen) {
+      await cancelQrRegistrationSession(tokenToClose);
+    }
+  };
+
+  const handleCopyQrUrl = async () => {
+    if (!qrUrl) return;
+    try {
+      await navigator.clipboard.writeText(qrUrl);
+      setQrCopied(true);
+      window.setTimeout(() => setQrCopied(false), 2000);
+    } catch {
+      showToast('Copy the link directly from the field below.', 'info');
+    }
+  };
 
   const visibleTeams = useMemo(
     () => (isAdmin ? teams : teams.filter(isTeamEligible)),
@@ -306,7 +506,7 @@ export function TeamsView() {
     setDepartmentNameInput('');
     setApplicationTypeInput('online');
     setDuplicateDepartmentAlert(false);
-    setMembersInput(['', '']);
+    setMembersInput([{ ...EMPTY_CONTACT }, { ...EMPTY_CONTACT }]);
     setRegStatusInput('Registered');
     setProblemCodeInput('');
     setTeamModalOpen(true);
@@ -319,7 +519,10 @@ export function TeamsView() {
     setDepartmentNameInput(team.departmentName ?? '');
     setApplicationTypeInput(team.applicationType ?? 'online');
     setDuplicateDepartmentAlert(false);
-    setMembersInput(team.members.length > 0 ? [...team.members] : ['']);
+    const existingContacts = getTeamMemberContacts(team);
+    setMembersInput(
+      existingContacts.length > 0 ? existingContacts : [{ ...EMPTY_CONTACT }]
+    );
     setRegStatusInput(team.registrationStatus);
     setProblemCodeInput(team.problemCode || '');
     setTeamModalOpen(true);
@@ -334,7 +537,8 @@ export function TeamsView() {
   };
 
   const handleSaveTeam = async () => {
-    const cleanMembers = membersInput.map((m) => m.trim()).filter(Boolean);
+    const cleanContacts = sanitizeMemberContacts(membersInput);
+    const cleanMembers = cleanContacts.map((c) => c.name).filter(Boolean);
     if (!teamNameInput.trim()) {
       showToast('Team name is required.', 'warning');
       return;
@@ -347,6 +551,48 @@ export function TeamsView() {
       showToast('Department name is required.', 'warning');
       return;
     }
+    if (cleanContacts.length === 0 || cleanContacts.length > 3) {
+      showToast('Enter details for 1 to 3 students.', 'warning');
+      return;
+    }
+    for (let i = 0; i < cleanContacts.length; i++) {
+      const c = cleanContacts[i];
+      if (!c.name) {
+        showToast(`Enter Student ${i + 1} full name.`, 'warning');
+        return;
+      }
+      if (i === 0) {
+        if (!isValidStudentEmail(c.email)) {
+          showToast(
+            `Enter a valid email ID (Gmail or any email) for Student 1 (${c.name}).`,
+            'warning'
+          );
+          return;
+        }
+        if (!isValidStudentMobile(c.mobile)) {
+          showToast(
+            `Enter a valid 10 to 15 digit mobile number for Student 1 (${c.name}).`,
+            'warning'
+          );
+          return;
+        }
+      } else {
+        if (c.email && !isValidStudentEmail(c.email)) {
+          showToast(
+            `Enter a valid email ID for Student ${i + 1} (${c.name}) or leave it blank.`,
+            'warning'
+          );
+          return;
+        }
+        if (c.mobile && !isValidStudentMobile(c.mobile)) {
+          showToast(
+            `Enter a valid 10 to 15 digit mobile number for Student ${i + 1} (${c.name}) or leave it blank.`,
+            'warning'
+          );
+          return;
+        }
+      }
+    }
     const key = collegeDepartmentKey(collegeNameInput, departmentNameInput);
     const duplicate = teams.some(
       (team) => team.id !== editingTeam?.id && team.collegeDepartmentKey === key
@@ -357,10 +603,6 @@ export function TeamsView() {
         'warning'
       );
     }
-    if (cleanMembers.length === 0 || cleanMembers.length > 3) {
-      showToast('Enter between 1 and 3 student names.', 'warning');
-      return;
-    }
     setSavingTeam(true);
     try {
       if (editingTeam) {
@@ -370,6 +612,7 @@ export function TeamsView() {
           departmentName: departmentNameInput,
           applicationType: applicationTypeInput,
           members: cleanMembers,
+          memberContacts: cleanContacts,
           registrationStatus: regStatusInput,
           problemCode: problemCodeInput,
         });
@@ -380,6 +623,7 @@ export function TeamsView() {
           departmentName: departmentNameInput,
           applicationType: applicationTypeInput,
           members: cleanMembers,
+          memberContacts: cleanContacts,
           registrationStatus: regStatusInput,
           problemCode: problemCodeInput,
         });
@@ -487,16 +731,80 @@ export function TeamsView() {
           </div>
 
           {isAdmin && (
-            <button
-              type="button"
-              onClick={openRegisterModal}
-              className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13.5px] font-semibold whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Register Team</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={openRegisterModal}
+                className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13.5px] font-semibold whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Register Team</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleOpenQrModal()}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13.5px] font-semibold whitespace-nowrap border-[#0A84FF]/35 text-[#64D2FF] hover:bg-[#0A84FF]/15"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>QR Code Registration</span>
+              </button>
+            </div>
           )}
         </section>
+
+        {/* Pending QR Submissions Queue (if submitted after modal was closed) */}
+        {isAdmin && pendingQrSubmissions.length > 0 && (
+          <section
+            aria-label="Pending QR registrations"
+            className="apple-card rounded-[16px] p-4 border-[#0A84FF]/40 bg-[#0A84FF]/5 flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-[#64D2FF]" />
+                <h2 className="text-[14px] font-semibold text-on-surface">
+                  Pending QR Registrations ({pendingQrSubmissions.length})
+                </h2>
+              </div>
+              <span className="text-[12px] text-text-secondary">
+                Submitted while QR modal was closed
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {pendingQrSubmissions.map((item) => (
+                <div
+                  key={item.token}
+                  className="rounded-[12px] bg-white/[0.04] border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-semibold text-on-surface truncate">
+                      {item.submission?.teamName}
+                    </p>
+                    <p className="text-[12px] text-text-secondary truncate">
+                      {item.submission?.collegeName} · {item.submission?.departmentName} ·{' '}
+                      {item.submission?.memberContacts.length ?? 0} member(s)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void importQrRegistrationSession(item.token)}
+                      className="apple-btn-primary min-h-8 px-3 rounded-[9px] text-[12px] font-semibold"
+                    >
+                      Add to Teams
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void discardQrRegistrationSession(item.token)}
+                      className="min-h-8 px-2.5 rounded-[9px] border border-white/[0.1] text-[12px] text-text-secondary hover:text-danger hover:border-danger/40"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Admin Live Summary Strip */}
         {isAdmin && (
@@ -754,6 +1062,15 @@ export function TeamsView() {
                         <span className="font-mono text-[12px] text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
                           {team.problemCode || 'No Chit'}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setOverviewTeam(team)}
+                          className="p-1.5 rounded-[8px] text-text-secondary hover:text-[#64D2FF] hover:bg-white/[0.08] no-print"
+                          aria-label={`View team overview for ${team.id}`}
+                          title="View team details & student contacts"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
                         {isAdmin && (
                           <div className="flex items-center gap-1.5">
                             <button
@@ -835,6 +1152,15 @@ export function TeamsView() {
                           <span className="font-mono text-[11.5px] font-medium text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
                             {team.problemCode || 'No Chit'}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setOverviewTeam(team)}
+                            className="p-1.5 rounded-[8px] text-text-secondary hover:text-[#64D2FF] hover:bg-white/[0.08] no-print"
+                            aria-label={`View team overview for ${team.id}`}
+                            title="View team details & student contacts"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
                           {isAdmin && (
                             <>
                               <button
@@ -956,7 +1282,7 @@ export function TeamsView() {
       <AppleModal
         open={teamModalOpen}
         onClose={() => setTeamModalOpen(false)}
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-xl"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-[19px] font-semibold text-on-surface">
@@ -1064,15 +1390,17 @@ export function TeamsView() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-text-secondary">
-              Student Members (1 to 3)
+              Student Members (1 to 3 — Student 1 contact required)
             </span>
             {membersInput.length < 3 && (
               <button
                 type="button"
-                onClick={() => setMembersInput((prev) => [...prev, ''])}
+                onClick={() =>
+                  setMembersInput((prev) => [...prev, { ...EMPTY_CONTACT }])
+                }
                 className="text-[12px] font-medium text-[#0A84FF] hover:opacity-80 min-h-8 px-1"
               >
                 + Add Student
@@ -1080,31 +1408,89 @@ export function TeamsView() {
             )}
           </div>
           {membersInput.map((member, idx) => (
-            <div key={idx} className="flex items-center gap-2">
+            <div
+              key={idx}
+              className="rounded-[12px] bg-white/[0.04] border border-white/[0.08] p-3 flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[#64D2FF]">
+                  {idx === 0
+                    ? 'Student 1 (Primary Contact — Email & Mobile required)'
+                    : `Student ${idx + 1} (Email & Mobile optional)`}
+                </span>
+                {membersInput.length > 1 && idx > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMembersInput((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="min-w-8 min-h-8 flex items-center justify-center rounded-[8px] text-text-secondary hover:text-danger hover:bg-white/[0.06]"
+                    aria-label={`Remove student ${idx + 1}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               <input
                 type="text"
-                value={member}
+                maxLength={100}
+                value={member.name}
                 onChange={(e) => {
                   const val = e.target.value;
                   setMembersInput((prev) =>
-                    prev.map((m, i) => (i === idx ? val : m))
+                    prev.map((m, i) => (i === idx ? { ...m, name: val } : m))
                   );
                 }}
-                placeholder={`Student ${idx + 1} full name`}
-                className="flex-1 min-h-11 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] text-[14px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
+                placeholder={
+                  idx === 0
+                    ? 'Student 1 full name *'
+                    : `Student ${idx + 1} full name (optional)`
+                }
+                className="w-full min-h-10 px-3 rounded-[9px] bg-white/[0.07] border border-white/[0.09] text-[13.5px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
               />
-              {membersInput.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMembersInput((prev) => prev.filter((_, i) => i !== idx))
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  maxLength={200}
+                  autoComplete="off"
+                  value={member.email}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMembersInput((prev) =>
+                      prev.map((m, i) => (i === idx ? { ...m, email: val } : m))
+                    );
+                  }}
+                  placeholder={
+                    idx === 0
+                      ? 'Student 1 Email ID (e.g., name@gmail.com) *'
+                      : `Student ${idx + 1} Email ID (optional)`
                   }
-                  className="min-w-10 min-h-10 flex items-center justify-center rounded-[9px] text-text-secondary hover:text-danger hover:bg-white/[0.06]"
-                  aria-label={`Remove student ${idx + 1}`}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
+                  aria-label={`Student ${idx + 1} Email ID`}
+                  className="w-full min-h-10 px-3 rounded-[9px] bg-white/[0.07] border border-white/[0.09] text-[13px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
+                />
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  maxLength={24}
+                  autoComplete="off"
+                  value={member.mobile}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMembersInput((prev) =>
+                      prev.map((m, i) => (i === idx ? { ...m, mobile: val } : m))
+                    );
+                  }}
+                  placeholder={
+                    idx === 0
+                      ? 'Student 1 Mobile Number *'
+                      : `Student ${idx + 1} Mobile Number (optional)`
+                  }
+                  aria-label={`Student ${idx + 1} Mobile Number`}
+                  className="w-full min-h-10 px-3 rounded-[9px] bg-white/[0.07] border border-white/[0.09] text-[13px] text-on-surface font-mono focus:border-[#0A84FF] focus:outline-none"
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -1327,6 +1713,207 @@ export function TeamsView() {
             </div>
           </>
         )}
+      </AppleModal>
+
+      {/* Quick Team Overview & Contact Details Modal */}
+      <TeamOverviewModal
+        team={overviewTeam}
+        problem={problemStatements.find((p) => p.code === overviewTeam?.problemCode)}
+        onClose={() => setOverviewTeam(null)}
+        onOpenEvaluation={(team) => navigate('evaluate-r1', team.id)}
+        evaluationLabel={isAdmin ? 'Open Round 1 Review' : 'Open Round 1 Evaluation'}
+      />
+
+      {/* QR Code On-Spot Registration Modal */}
+      <AppleModal
+        open={qrModalOpen}
+        onClose={() => void handleCloseQrModal()}
+        maxWidthClass="max-w-md"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-[10px] bg-[#0A84FF]/15 border border-[#0A84FF]/30 flex items-center justify-center">
+              <QrCode className="w-4 h-4 text-[#64D2FF]" />
+            </div>
+            <div>
+              <h2 className="text-[18px] font-semibold text-on-surface">
+                QR Code Registration
+              </h2>
+              <p className="text-[12px] text-text-secondary">
+                Single-use on-spot team intake link
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCloseQrModal()}
+            aria-label="Close QR modal"
+            className="p-2 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {qrCreating ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-6 h-6 text-[#0A84FF] motion-safe:animate-spin" />
+            <p className="text-[13.5px] text-text-secondary">
+              Generating single-use QR token…
+            </p>
+          </div>
+        ) : qrCompletedTeamId ? (
+          <div className="flex flex-col items-center text-center gap-4 py-2">
+            <div className="w-12 h-12 rounded-full bg-success/15 border border-success/35 flex items-center justify-center text-success">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <p className="text-[11.5px] font-mono uppercase tracking-wider text-success">
+                Session Completed · Auto-Synced
+              </p>
+              <h3 className="text-[19px] font-semibold text-on-surface">
+                {qrCompletedTeamId} Added to Teams
+              </h3>
+              {activeQrSession?.submission && (
+                <p className="text-[13.5px] text-text-secondary">
+                  {activeQrSession.submission.teamName} ·{' '}
+                  {activeQrSession.submission.collegeName}
+                </p>
+              )}
+            </div>
+
+            <div className="w-full rounded-[12px] bg-white/[0.04] border border-white/[0.08] p-3 text-[12.5px] text-text-secondary">
+              Problem code is unassigned. Allocate a drawn chit whenever the team reaches the desk.
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 w-full pt-1">
+              {(() => {
+                const syncedTeam = teams.find((t) => t.id === qrCompletedTeamId);
+                return syncedTeam ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCloseQrModal();
+                      openChitModal(syncedTeam);
+                    }}
+                    className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>Assign Problem Chit</span>
+                  </button>
+                ) : null;
+              })()}
+              <button
+                type="button"
+                onClick={() => void handleRegenerateQr()}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-medium"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Next Team QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCloseQrModal()}
+                className="min-h-10 px-4 rounded-[11px] border border-white/[0.1] text-[13px] font-medium text-text-secondary hover:text-on-surface"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : qrSyncing ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-6 h-6 text-success motion-safe:animate-spin" />
+            <p className="text-[14px] font-medium text-on-surface">
+              Submission received! Syncing team to dashboard…
+            </p>
+          </div>
+        ) : activeQrToken ? (
+          <div className="flex flex-col items-center gap-4">
+            <div className="rounded-[18px] bg-white p-4 shadow-lg">
+              <QRCodeSVG
+                value={qrUrl}
+                size={212}
+                level="M"
+                includeMargin={false}
+              />
+            </div>
+
+            <div className="flex items-center justify-between w-full rounded-[11px] bg-white/[0.05] border border-white/[0.08] px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-[12.5px]">
+                {qrRemainingSec > 0 ? (
+                  <>
+                    <Radio className="w-3.5 h-3.5 text-success animate-pulse shrink-0" />
+                    <span className="text-on-surface font-medium">
+                      Waiting for participant submission…
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0" />
+                    <span className="text-warning font-medium">
+                      QR token expired — regenerate below
+                    </span>
+                  </>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 font-mono text-[12px] text-[#64D2FF] shrink-0">
+                <Clock className="w-3.5 h-3.5" />
+                {String(Math.floor(qrRemainingSec / 60)).padStart(2, '0')}:
+                {String(qrRemainingSec % 60).padStart(2, '0')}
+              </span>
+            </div>
+
+            <div className="w-full flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={qrUrl}
+                aria-label="QR Registration Link"
+                className="flex-1 min-h-9 px-3 rounded-[9px] bg-white/[0.06] border border-white/[0.09] font-mono text-[11.5px] text-text-secondary focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCopyQrUrl()}
+                className="min-h-9 px-3 rounded-[9px] bg-white/[0.08] hover:bg-white/[0.12] border border-white/[0.1] text-[12px] font-medium text-on-surface inline-flex items-center gap-1.5 shrink-0"
+              >
+                {qrCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-success" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {isLocalPreviewHost && (
+              <p className="w-full rounded-[10px] bg-warning/10 border border-warning/30 px-3 py-2 text-[11.5px] text-warning">
+                Note: You are viewing the private dev/local host. For phones on mobile data to scan &amp; submit, open the Admin portal from the shared public link before generating the QR.
+              </p>
+            )}
+
+            <div className="flex items-center justify-between gap-2 w-full pt-1">
+              <button
+                type="button"
+                onClick={() => void handleRegenerateQr()}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-medium"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Regenerate QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCloseQrModal()}
+                className="min-h-10 px-4 rounded-[11px] border border-white/[0.1] text-[13px] font-medium text-text-secondary hover:text-on-surface"
+              >
+                Cancel Session
+              </button>
+            </div>
+          </div>
+        ) : null}
       </AppleModal>
     </>
   );

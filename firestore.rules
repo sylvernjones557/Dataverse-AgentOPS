@@ -151,7 +151,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'name', 'collegeName', 'departmentName', 'collegeDepartmentKey',
-          'applicationType', 'reviewStatus', 'members', 'registrationStatus', 'problemCode',
+          'applicationType', 'reviewStatus', 'members', 'memberContacts', 'registrationStatus', 'problemCode',
           'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id.size() >= 4 && data.id.size() <= 24 && data.id.matches('^AG-[0-9]{2,4}$')
@@ -162,6 +162,14 @@ service cloud.firestore {
         && (!('applicationType' in data) || data.applicationType in ['on_spot', 'online'])
         && (!('reviewStatus' in data) || data.reviewStatus in ['approved', 'pending', 'rejected'])
         && data.members is list && data.members.size() >= 1 && data.members.size() <= 3 && data.members[0] is string
+        && (!('memberContacts' in data) || (
+          data.memberContacts is list
+          && data.memberContacts.size() >= 1
+          && data.memberContacts.size() <= 3
+          && isValidPrimaryContact(data.memberContacts[0])
+          && (data.memberContacts.size() < 2 || isValidOptionalContact(data.memberContacts[1]))
+          && (data.memberContacts.size() < 3 || isValidOptionalContact(data.memberContacts[2]))
+        ))
         && data.registrationStatus in ['Registered', 'Checked In', 'Withdrawn']
         && data.problemCode is string && data.problemCode.size() <= 24
         && (!('partitionId' in data) || (data.partitionId is string && data.partitionId.size() <= 16))
@@ -361,6 +369,74 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPrimaryContact(c) {
+      return c is map
+        && c.keys().hasAll(['name', 'email', 'mobile'])
+        && c.keys().hasOnly(['name', 'email', 'mobile'])
+        && c.name is string && c.name.size() >= 1 && c.name.size() <= 100
+        && c.email is string && c.email.size() >= 3 && c.email.size() <= 200
+        && c.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')
+        && c.mobile is string && c.mobile.size() >= 10 && c.mobile.size() <= 24
+        && c.mobile.matches('^[0-9+\\-\\s()]{10,24}$');
+    }
+
+    function isValidOptionalContact(c) {
+      return c is map
+        && c.keys().hasAll(['name', 'email', 'mobile'])
+        && c.keys().hasOnly(['name', 'email', 'mobile'])
+        && c.name is string && c.name.size() >= 1 && c.name.size() <= 100
+        && c.email is string && c.email.size() <= 200
+        && (c.email == '' || (c.email.size() >= 3 && c.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')))
+        && c.mobile is string && c.mobile.size() <= 24
+        && (c.mobile == '' || (c.mobile.size() >= 10 && c.mobile.matches('^[0-9+\\-\\s()]{10,24}$')));
+    }
+
+    function isValidQrSubmission(sub) {
+      return sub is map
+        && sub.keys().hasAll(['teamName', 'collegeName', 'departmentName', 'applicationType', 'memberContacts'])
+        && sub.keys().hasOnly(['teamName', 'collegeName', 'departmentName', 'applicationType', 'memberContacts'])
+        && sub.teamName is string && sub.teamName.size() >= 1 && sub.teamName.size() <= 100
+        && sub.collegeName is string && sub.collegeName.size() >= 1 && sub.collegeName.size() <= 160
+        && sub.departmentName is string && sub.departmentName.size() >= 1 && sub.departmentName.size() <= 120
+        && sub.applicationType == 'on_spot'
+        && sub.memberContacts is list
+        && sub.memberContacts.size() >= 1
+        && sub.memberContacts.size() <= 3
+        && isValidPrimaryContact(sub.memberContacts[0])
+        && (sub.memberContacts.size() < 2 || isValidOptionalContact(sub.memberContacts[1]))
+        && (sub.memberContacts.size() < 3 || isValidOptionalContact(sub.memberContacts[2]));
+    }
+
+    function isValidQrRegistration(data) {
+      return data.keys().hasAll([
+          'token', 'status', 'createdByEmail', 'expiresAtIso', 'expiresAt',
+          'submission', 'teamId', 'createdAt', 'submittedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'token', 'status', 'createdByEmail', 'expiresAtIso', 'expiresAt',
+          'collegeSuggestions', 'submission', 'teamId', 'createdAt', 'submittedAt', 'updatedAt'
+        ])
+        && isValidId(data.token) && data.token.size() >= 20 && data.token.size() <= 64
+        && data.status in ['open', 'submitted', 'imported', 'cancelled']
+        && data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 200
+        && data.expiresAtIso is string && data.expiresAtIso.size() <= 64
+        && data.expiresAt is timestamp
+        && (!('collegeSuggestions' in data) || (
+          data.collegeSuggestions is list
+          && data.collegeSuggestions.size() <= 150
+          && (data.collegeSuggestions.size() == 0 || (
+            data.collegeSuggestions[0] is string
+            && data.collegeSuggestions[0].size() >= 1
+            && data.collegeSuggestions[0].size() <= 160
+          ))
+        ))
+        && (data.submission == null || isValidQrSubmission(data.submission))
+        && data.teamId is string && data.teamId.size() <= 24
+        && data.createdAt is timestamp
+        && (data.submittedAt == null || data.submittedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
     // Connection probe
     match /test/{docId} {
       allow get: if docId == 'connection';
@@ -415,7 +491,7 @@ service cloud.firestore {
       allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming())
         && 'collegeName' in incoming() && 'departmentName' in incoming()
         && 'collegeDepartmentKey' in incoming() && 'applicationType' in incoming()
-        && 'reviewStatus' in incoming()
+        && 'reviewStatus' in incoming() && 'memberContacts' in incoming()
         && incoming().id == teamId
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(teamId) && isAdmin() && isValidTeam(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
@@ -511,6 +587,58 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && (isAdmin() || (isJudgeUser() && isJudgeAuditAction(incoming().action)));
       allow update, delete: if false;
+    }
+
+    match /qrRegistrations/{token} {
+      // Unauthenticated participants can ONLY fetch an active 'open' token (where submission == null, so zero PII is exposed).
+      allow get: if isValidId(token) && token.size() >= 20
+        && (isAdmin() || (resource != null && resource.data.status == 'open'));
+      allow list: if isAdmin();
+      allow create: if isValidId(token)
+        && token.size() >= 20
+        && isAdmin()
+        && isValidQrRegistration(incoming())
+        && incoming().token == token
+        && incoming().status == 'open'
+        && incoming().createdByEmail == userEmail()
+        && incoming().submission == null
+        && incoming().teamId == ''
+        && incoming().createdAt == request.time
+        && incoming().submittedAt == null
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(token)
+        && token.size() >= 20
+        && isValidQrRegistration(incoming())
+        && incoming().token == existing().token
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().expiresAtIso == existing().expiresAtIso
+        && incoming().expiresAt == existing().expiresAt
+        && ((!('collegeSuggestions' in existing()) && !('collegeSuggestions' in incoming()))
+          || ('collegeSuggestions' in existing() && 'collegeSuggestions' in incoming() && incoming().collegeSuggestions == existing().collegeSuggestions))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status == 'open'
+            && request.time <= existing().expiresAt
+            && incoming().status == 'submitted'
+            && incoming().teamId == existing().teamId
+            && incoming().submission != null
+            && incoming().submittedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'submission', 'submittedAt', 'updatedAt'
+            ]))
+          || (isAdmin()
+            && incoming().submission == existing().submission
+            && incoming().submittedAt == existing().submittedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'teamId', 'updatedAt'
+            ])
+            && (
+              (existing().status in ['open', 'submitted'] && incoming().status == 'cancelled' && incoming().teamId == existing().teamId)
+              || (existing().status == 'submitted' && incoming().status == 'imported' && incoming().teamId.matches('^AG-[0-9]{2,4}$'))
+            ))
+        );
+      allow delete: if isValidId(token) && isAdmin();
     }
   }
 }

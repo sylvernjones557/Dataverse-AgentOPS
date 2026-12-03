@@ -11,6 +11,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { AppleModal } from '../components/AppleModal';
+import { TeamMemberContactsList } from '../components/TeamContactsView';
 import { useEvaluation } from '../context/EvaluationContext';
 import { EMPTY_R2_SCORES } from '../data/defaults';
 import {
@@ -506,6 +507,9 @@ export function Round2AgentXecView() {
                       : `${formatScore(finalSummary.combinedScore)} / 100`}
                   </p>
                 </div>
+              </div>
+              <div className="w-full">
+                <TeamMemberContactsList team={selectedTeam} />
               </div>
             </div>
 
@@ -1105,6 +1109,9 @@ export function Round2AgentXecView() {
                   {formatScore(r2Score)} / 50
                 </p>
               </div>
+            </div>
+            <div className="w-full">
+              <TeamMemberContactsList team={selectedTeam} />
             </div>
           </div>
 

@@ -141,6 +141,7 @@ export const SAMPLE_TEAMS: Array<{
   departmentName: string;
   applicationType: 'online' | 'on_spot';
   members: string[];
+  memberContacts: Array<{ name: string; email: string; mobile: string }>;
 }> = [
   {
     name: 'Neural Architects',
@@ -148,6 +149,11 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Data Science',
     applicationType: 'online',
     members: ['Aarav Mehta', 'Priya Nair', 'Kabir Rao'],
+    memberContacts: [
+      { name: 'Aarav Mehta', email: 'aarav.mehta@example.com', mobile: '9840111001' },
+      { name: 'Priya Nair', email: 'priya.nair@example.com', mobile: '9840111002' },
+      { name: 'Kabir Rao', email: 'kabir.rao@example.com', mobile: '9840111003' },
+    ],
   },
   {
     name: 'Data Titans',
@@ -155,6 +161,11 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Computer Science',
     applicationType: 'online',
     members: ['Rohan Verma', 'Sneha Kulkarni', 'Dev Patel'],
+    memberContacts: [
+      { name: 'Rohan Verma', email: 'rohan.verma@example.com', mobile: '9840111004' },
+      { name: 'Sneha Kulkarni', email: 'sneha.kulkarni@example.com', mobile: '9840111005' },
+      { name: 'Dev Patel', email: 'dev.patel@example.com', mobile: '9840111006' },
+    ],
   },
   {
     name: 'AI Mavericks',
@@ -162,6 +173,10 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'AI & Machine Learning',
     applicationType: 'on_spot',
     members: ['Ananya Sharma', 'Siddharth Joshi'],
+    memberContacts: [
+      { name: 'Ananya Sharma', email: 'ananya.sharma@example.com', mobile: '9840111007' },
+      { name: 'Siddharth Joshi', email: 'siddharth.joshi@example.com', mobile: '9840111008' },
+    ],
   },
   {
     name: 'Logic Labs',
@@ -169,6 +184,11 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Information Technology',
     applicationType: 'online',
     members: ['Vikram Iyer', 'Meera Krishnan', 'Neel Das'],
+    memberContacts: [
+      { name: 'Vikram Iyer', email: 'vikram.iyer@example.com', mobile: '9840111009' },
+      { name: 'Meera Krishnan', email: 'meera.krishnan@example.com', mobile: '9840111010' },
+      { name: 'Neel Das', email: 'neel.das@example.com', mobile: '9840111011' },
+    ],
   },
   {
     name: 'Visionary Agents',
@@ -176,6 +196,10 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Robotics & AI',
     applicationType: 'on_spot',
     members: ['Ishaan Gupta', 'Tara Menon'],
+    memberContacts: [
+      { name: 'Ishaan Gupta', email: 'ishaan.gupta@example.com', mobile: '9840111012' },
+      { name: 'Tara Menon', email: 'tara.menon@example.com', mobile: '9840111013' },
+    ],
   },
   {
     name: 'Quantum Builders',
@@ -183,6 +207,11 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Cyber Security',
     applicationType: 'online',
     members: ['Karan Malhotra', 'Riya Sen', 'Aditya Bose'],
+    memberContacts: [
+      { name: 'Karan Malhotra', email: 'karan.malhotra@example.com', mobile: '9840111014' },
+      { name: 'Riya Sen', email: 'riya.sen@example.com', mobile: '9840111015' },
+      { name: 'Aditya Bose', email: 'aditya.bose@example.com', mobile: '9840111016' },
+    ],
   },
   {
     name: 'Prompt Pioneers',
@@ -190,6 +219,11 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Software Engineering',
     applicationType: 'online',
     members: ['Nikhil Subramanian', 'Divya Ramesh', 'Arjun Rao'],
+    memberContacts: [
+      { name: 'Nikhil Subramanian', email: 'nikhil.subramanian@example.com', mobile: '9840111017' },
+      { name: 'Divya Ramesh', email: 'divya.ramesh@example.com', mobile: '9840111018' },
+      { name: 'Arjun Rao', email: 'arjun.rao@example.com', mobile: '9840111019' },
+    ],
   },
   {
     name: 'Synapse Crew',
@@ -197,5 +231,9 @@ export const SAMPLE_TEAMS: Array<{
     departmentName: 'Cloud & Edge Systems',
     applicationType: 'on_spot',
     members: ['Harish Kumar', 'Pooja Varma'],
+    memberContacts: [
+      { name: 'Harish Kumar', email: 'harish.kumar@example.com', mobile: '9840111020' },
+      { name: 'Pooja Varma', email: 'pooja.varma@example.com', mobile: '9840111021' },
+    ],
   },
 ];

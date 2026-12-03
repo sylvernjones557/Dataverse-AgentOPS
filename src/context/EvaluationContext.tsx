@@ -17,6 +17,7 @@ import {
   updatePassword,
 } from 'firebase/auth';
 import {
+  Timestamp,
   arrayRemove,
   arrayUnion,
   collection,
@@ -66,6 +67,7 @@ import {
   JudgePresence,
   ProblemStatement,
   PublicTeamCard,
+  QrRegistrationSession,
   RecommendationOption,
   RegistrationStatus,
   Round1Scores,
@@ -73,10 +75,16 @@ import {
   Round2ScoringMode,
   RoundPhase,
   Team,
+  TeamMemberContact,
   TeamReviewStatus,
   ViewId,
 } from '../types/evaluation';
 import { collegeDepartmentKey, isTeamEligible } from '../utils/teamEligibility';
+import {
+  isValidStudentEmail,
+  isValidStudentMobile,
+  sanitizeMemberContacts,
+} from '../utils/teamContacts';
 import {
   compareTeamIds,
   getTeamInitials,
@@ -144,6 +152,7 @@ interface EvaluationContextValue {
   evaluations: EvaluationRecord[];
   auditLogs: AuditLogEntry[];
   admins: AdminUser[];
+  qrRegistrations: QrRegistrationSession[];
   dataReady: boolean;
 
   // Presence
@@ -161,6 +170,7 @@ interface EvaluationContextValue {
     departmentName: string;
     applicationType: ApplicationType;
     members: string[];
+    memberContacts: TeamMemberContact[];
     registrationStatus: RegistrationStatus;
     problemCode?: string;
   }, options?: { silent?: boolean }) => Promise<string>;
@@ -172,12 +182,17 @@ interface EvaluationContextValue {
       departmentName: string;
       applicationType: ApplicationType;
       members: string[];
+      memberContacts: TeamMemberContact[];
       registrationStatus: RegistrationStatus;
       problemCode?: string;
     }
   ) => Promise<void>;
   deleteTeam: (teamId: string) => Promise<void>;
   reviewTeamRegistration: (teamId: string, decision: 'approved' | 'rejected') => Promise<void>;
+  createQrRegistrationSession: () => Promise<{ token: string; expiresAtIso: string }>;
+  cancelQrRegistrationSession: (token: string) => Promise<void>;
+  importQrRegistrationSession: (token: string) => Promise<string>;
+  discardQrRegistrationSession: (token: string) => Promise<void>;
   createProblemStatement: (input: {
     title: string;
     domain: string;
@@ -275,6 +290,16 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
+function generateQrToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 function computeTeamAllowedJudgeEmails(
   team: Pick<Team, 'registrationStatus' | 'reviewStatus'>,
   judges: Judge[]
@@ -326,11 +351,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
   const [evaluations, setEvaluations] = useState<EvaluationRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [qrRegistrations, setQrRegistrations] = useState<QrRegistrationSession[]>([]);
   const [dataReady, setDataReady] = useState(false);
   const [publicConfigLoaded, setPublicConfigLoaded] = useState(false);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
   const adminSessionIdRef = useRef<string>(makeId('adm'));
   const adminKickInFlightRef = useRef(false);
+  const importingQrTokensRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const id = window.setInterval(() => setPresenceNowMs(Date.now()), 15_000);
@@ -889,6 +916,18 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           (err) => handleFirestoreError(err, OperationType.LIST, 'admins')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'qrRegistrations'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as QrRegistrationSession)
+              .sort((a, b) => b.expiresAtIso.localeCompare(a.expiresAtIso));
+            setQrRegistrations(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'qrRegistrations')
+        )
+      );
     } else if (matchedJudgeKey) {
       unsubs.push(
         onSnapshot(
@@ -1307,6 +1346,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     setAuditLogs([]);
     setAllocationHistory([]);
     setProblemStatements([]);
+    setQrRegistrations([]);
     setActiveView('overview');
   }, [isAdminAccount, matchedJudge, setActiveEvaluationPresence]);
 
@@ -1546,18 +1586,47 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       departmentName: string;
       applicationType: ApplicationType;
       members: string[];
+      memberContacts: TeamMemberContact[];
       registrationStatus: RegistrationStatus;
       problemCode?: string;
     }, options?: { silent?: boolean }): Promise<string> => {
       const cleanName = input.name.trim().slice(0, 100);
       const cleanCollege = input.collegeName.trim().slice(0, 160);
       const cleanDepartment = input.departmentName.trim().slice(0, 120);
-      const cleanMembers = input.members.map((m) => m.trim()).filter(Boolean).slice(0, 3);
+      const cleanContacts = sanitizeMemberContacts(input.memberContacts ?? []);
+      const cleanMembers = cleanContacts.map((c) => c.name).filter(Boolean).slice(0, 3);
       const cleanProblemCode = (input.problemCode || '').trim();
-      if (!cleanName || !cleanCollege || !cleanDepartment || cleanMembers.length === 0) {
+      if (!cleanName || !cleanCollege || !cleanDepartment || cleanContacts.length === 0) {
         throw new Error(
-          'Team name, college name, department name, and 1 to 3 student names are required.'
+          'Team name, college name, department name, and 1 to 3 students are required.'
         );
+      }
+      for (let i = 0; i < cleanContacts.length; i++) {
+        const c = cleanContacts[i];
+        if (!c.name) {
+          throw new Error(`Student ${i + 1} full name is required.`);
+        }
+        if (i === 0) {
+          if (!isValidStudentEmail(c.email)) {
+            throw new Error(`Enter a valid Email ID for Student 1 (${c.name}).`);
+          }
+          if (!isValidStudentMobile(c.mobile)) {
+            throw new Error(
+              `Enter a valid 10 to 15 digit Mobile Number for Student 1 (${c.name}).`
+            );
+          }
+        } else {
+          if (c.email && !isValidStudentEmail(c.email)) {
+            throw new Error(
+              `Enter a valid Email ID for Student ${i + 1} (${c.name}) or leave it blank.`
+            );
+          }
+          if (c.mobile && !isValidStudentMobile(c.mobile)) {
+            throw new Error(
+              `Enter a valid 10 to 15 digit Mobile Number for Student ${i + 1} (${c.name}) or leave it blank.`
+            );
+          }
+        }
       }
       const duplicateKey = collegeDepartmentKey(cleanCollege, cleanDepartment);
       const isDuplicateCollegeDepartment = teams.some(
@@ -1606,6 +1675,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             applicationType,
             reviewStatus,
             members: cleanMembers,
+            memberContacts: cleanContacts,
             registrationStatus: input.registrationStatus,
             problemCode: cleanProblemCode,
             shortlisted: false,
@@ -1664,6 +1734,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         departmentName: string;
         applicationType: ApplicationType;
         members: string[];
+        memberContacts: TeamMemberContact[];
         registrationStatus: RegistrationStatus;
         problemCode?: string;
       }
@@ -1673,14 +1744,39 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       const cleanName = updates.name.trim().slice(0, 100);
       const cleanCollege = updates.collegeName.trim().slice(0, 160);
       const cleanDepartment = updates.departmentName.trim().slice(0, 120);
-      const cleanMembers = updates.members
-        .map((m) => m.trim())
-        .filter(Boolean)
-        .slice(0, 3);
-      if (!cleanName || !cleanCollege || !cleanDepartment || cleanMembers.length === 0) {
+      const cleanContacts = sanitizeMemberContacts(updates.memberContacts ?? []);
+      const cleanMembers = cleanContacts.map((c) => c.name).filter(Boolean).slice(0, 3);
+      if (!cleanName || !cleanCollege || !cleanDepartment || cleanContacts.length === 0) {
         throw new Error(
-          'Team name, college name, department name, and 1 to 3 student names are required.'
+          'Team name, college name, department name, and 1 to 3 students are required.'
         );
+      }
+      for (let i = 0; i < cleanContacts.length; i++) {
+        const c = cleanContacts[i];
+        if (!c.name) {
+          throw new Error(`Student ${i + 1} full name is required.`);
+        }
+        if (i === 0) {
+          if (!isValidStudentEmail(c.email)) {
+            throw new Error(`Enter a valid Email ID for Student 1 (${c.name}).`);
+          }
+          if (!isValidStudentMobile(c.mobile)) {
+            throw new Error(
+              `Enter a valid 10 to 15 digit Mobile Number for Student 1 (${c.name}).`
+            );
+          }
+        } else {
+          if (c.email && !isValidStudentEmail(c.email)) {
+            throw new Error(
+              `Enter a valid Email ID for Student ${i + 1} (${c.name}) or leave it blank.`
+            );
+          }
+          if (c.mobile && !isValidStudentMobile(c.mobile)) {
+            throw new Error(
+              `Enter a valid 10 to 15 digit Mobile Number for Student ${i + 1} (${c.name}) or leave it blank.`
+            );
+          }
+        }
       }
       const duplicateKey = collegeDepartmentKey(cleanCollege, cleanDepartment);
       const isDuplicateCollegeDepartment = teams.some(
@@ -1717,6 +1813,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           applicationType,
           reviewStatus,
           members: cleanMembers,
+          memberContacts: cleanContacts,
           registrationStatus: updates.registrationStatus,
           problemCode: nextProblemCode,
           assignedJudgeEmails: allowedEmails,
@@ -1844,6 +1941,167 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       }
     },
     [teams, evaluations, showToast, writeAuditEntry]
+  );
+
+  const createQrRegistrationSession = useCallback(async () => {
+    const actorEmail = (auth.currentUser?.email ?? '').toLowerCase();
+    if (!isAdminAccount || !actorEmail) {
+      throw new Error('Only an authenticated Admin can generate QR registration sessions.');
+    }
+
+    const nowMs = Date.now();
+    const activeOpen = qrRegistrations
+      .filter(
+        (q) =>
+          q.status === 'open' &&
+          Date.parse(q.expiresAtIso) > nowMs
+      )
+      .sort((a, b) => a.expiresAtIso.localeCompare(b.expiresAtIso));
+
+    // Guardrail: cap simultaneous open QR tokens to 5 by retiring oldest open sessions.
+    if (activeOpen.length >= 5) {
+      const toRetire = activeOpen.slice(0, activeOpen.length - 4);
+      await Promise.allSettled(
+        toRetire.map((q) =>
+          updateDoc(doc(db, 'qrRegistrations', q.token), {
+            status: 'cancelled',
+            updatedAt: serverTimestamp(),
+          })
+        )
+      );
+    }
+
+    const token = generateQrToken();
+    const expiresAtMs = nowMs + 10 * 60 * 1000;
+    const expiresAtIso = new Date(expiresAtMs).toISOString();
+    const collegeSuggestions = Array.from(
+      new Set(
+        teams
+          .map((t) => (t.collegeName ?? '').trim().slice(0, 160))
+          .filter(Boolean)
+      )
+    )
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 150);
+
+    try {
+      await setDoc(doc(db, 'qrRegistrations', token), {
+        token,
+        status: 'open',
+        createdByEmail: actorEmail,
+        expiresAtIso,
+        expiresAt: Timestamp.fromMillis(expiresAtMs),
+        collegeSuggestions,
+        submission: null,
+        teamId: '',
+        createdAt: serverTimestamp(),
+        submittedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      return { token, expiresAtIso };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `qrRegistrations/${token}`);
+    }
+  }, [isAdminAccount, qrRegistrations, teams]);
+
+  const cancelQrRegistrationSession = useCallback(async (token: string) => {
+    if (!token) return;
+    try {
+      const qrRef = doc(db, 'qrRegistrations', token);
+      const snap = await getDoc(qrRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as QrRegistrationSession;
+      if (data.status === 'open' || data.status === 'submitted') {
+        await updateDoc(qrRef, {
+          status: 'cancelled',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      console.warn('Could not cancel QR session:', err);
+    }
+  }, []);
+
+  const discardQrRegistrationSession = useCallback(
+    async (token: string) => {
+      if (!token) return;
+      try {
+        await updateDoc(doc(db, 'qrRegistrations', token), {
+          status: 'cancelled',
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditEntry(
+          'manage_team',
+          'Admin discarded QR submission',
+          `Discarded QR registration token ${token.slice(0, 8)}…`
+        );
+        showToast('QR submission dismissed', 'info');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `qrRegistrations/${token}`);
+      }
+    },
+    [showToast, writeAuditEntry]
+  );
+
+  const importQrRegistrationSession = useCallback(
+    async (token: string): Promise<string> => {
+      if (!token) {
+        throw new Error('Invalid QR registration token.');
+      }
+      if (importingQrTokensRef.current.has(token)) {
+        return '';
+      }
+      importingQrTokensRef.current.add(token);
+      try {
+        const qrRef = doc(db, 'qrRegistrations', token);
+        let snap;
+        try {
+          snap = await getDocFromServer(qrRef);
+        } catch {
+          snap = await getDoc(qrRef);
+        }
+        if (!snap.exists()) {
+          throw new Error('QR registration session no longer exists.');
+        }
+        const session = snap.data() as QrRegistrationSession;
+        if (session.status === 'imported' && session.teamId) {
+          return session.teamId;
+        }
+        if (session.status !== 'submitted' || !session.submission) {
+          throw new Error('QR registration has not been submitted yet.');
+        }
+
+        const sub = session.submission;
+        const generatedId = await registerTeam(
+          {
+            name: sub.teamName,
+            collegeName: sub.collegeName,
+            departmentName: sub.departmentName,
+            applicationType: 'on_spot',
+            members: sub.memberContacts.map((c) => c.name),
+            memberContacts: sub.memberContacts,
+            registrationStatus: 'Registered',
+            problemCode: '',
+          },
+          { silent: true }
+        );
+
+        await updateDoc(qrRef, {
+          status: 'imported',
+          teamId: generatedId,
+          updatedAt: serverTimestamp(),
+        });
+
+        showToast(
+          `On-spot QR registration synced as ${generatedId} — ${sub.teamName}`,
+          'success'
+        );
+        return generatedId;
+      } finally {
+        importingQrTokensRef.current.delete(token);
+      }
+    },
+    [registerTeam, showToast]
   );
 
   const createProblemStatement = useCallback(
@@ -3079,6 +3337,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           departmentName: t.departmentName,
           applicationType: t.applicationType,
           members: t.members,
+          memberContacts: t.memberContacts,
           registrationStatus: 'Registered',
         },
         { silent: true }
@@ -3123,6 +3382,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       evaluations,
       auditLogs,
       admins,
+      qrRegistrations,
       dataReady,
       setActiveEvaluationPresence,
       updatePublicEventConfig,
@@ -3131,6 +3391,10 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       updateTeamDetails,
       reviewTeamRegistration,
       deleteTeam,
+      createQrRegistrationSession,
+      cancelQrRegistrationSession,
+      importQrRegistrationSession,
+      discardQrRegistrationSession,
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,
@@ -3194,6 +3458,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       evaluations,
       auditLogs,
       admins,
+      qrRegistrations,
       dataReady,
       setActiveEvaluationPresence,
       updatePublicEventConfig,
@@ -3202,6 +3467,10 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       updateTeamDetails,
       reviewTeamRegistration,
       deleteTeam,
+      createQrRegistrationSession,
+      cancelQrRegistrationSession,
+      importQrRegistrationSession,
+      discardQrRegistrationSession,
       createProblemStatement,
       updateProblemStatement,
       deleteProblemStatement,

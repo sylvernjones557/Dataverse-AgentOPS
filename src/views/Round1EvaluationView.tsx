@@ -12,6 +12,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { AppleModal } from '../components/AppleModal';
+import { TeamMemberContactsList } from '../components/TeamContactsView';
 import { useEvaluation } from '../context/EvaluationContext';
 import { EMPTY_R1_SCORES } from '../data/defaults';
 import {
@@ -244,9 +245,6 @@ export function Round1EvaluationView() {
                   {team.departmentName ? ` · ${team.departmentName}` : ''}
                 </p>
               )}
-              <p className="text-[14px] text-text-secondary mt-1">
-                Members: {team.members.join(', ')}
-              </p>
               {problem && (
                 <p className="text-[13px] text-text-secondary mt-2">
                   <span className="text-on-surface font-medium">{problem.code}:</span>{' '}
@@ -294,6 +292,7 @@ export function Round1EvaluationView() {
               </div>
             </div>
           </div>
+          <TeamMemberContactsList team={team} />
         </section>
 
         {/* Live Judge Activity / Collision Banner */}
@@ -569,9 +568,6 @@ export function Round1EvaluationView() {
                   {team.departmentName ? ` · ${team.departmentName}` : ''}
                 </p>
               )}
-              <p className="text-[14px] text-text-secondary mt-1">
-                Members: {team.members.join(', ')}
-              </p>
               {problem && (
                 <p className="text-[13px] text-text-secondary mt-2">
                   <span className="text-on-surface font-medium">{problem.code}:</span>{' '}
@@ -612,6 +608,7 @@ export function Round1EvaluationView() {
               </div>
             </div>
           </div>
+          <TeamMemberContactsList team={team} />
         </section>
 
         {/* Live Judge Collision Banner */}

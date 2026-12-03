@@ -119,6 +119,12 @@ export interface PublicTeamCard {
   updatedAt?: unknown;
 }
 
+export interface TeamMemberContact {
+  name: string;
+  email: string;
+  mobile: string;
+}
+
 export interface Team {
   id: string; // e.g., AG-01
   name: string;
@@ -128,6 +134,7 @@ export interface Team {
   applicationType?: ApplicationType;
   reviewStatus?: TeamReviewStatus;
   members: string[]; // 1 to 3 student names
+  memberContacts?: TeamMemberContact[]; // 1 to 3 student names, email IDs, and mobile numbers
   registrationStatus: RegistrationStatus;
   problemCode: string; // e.g., AP-01 or ''
   shortlisted: boolean;
@@ -241,6 +248,30 @@ export interface AdminUser {
   email: string;
   displayName: string;
   createdAt?: unknown;
+}
+
+export type QrRegistrationStatus = 'open' | 'submitted' | 'imported' | 'cancelled';
+
+export interface QrTeamSubmission {
+  teamName: string;
+  collegeName: string;
+  departmentName: string;
+  applicationType: 'on_spot';
+  memberContacts: TeamMemberContact[];
+}
+
+export interface QrRegistrationSession {
+  token: string;
+  status: QrRegistrationStatus;
+  createdByEmail: string;
+  expiresAtIso: string;
+  expiresAt?: unknown;
+  collegeSuggestions?: string[];
+  submission: QrTeamSubmission | null;
+  teamId: string;
+  createdAt?: unknown;
+  submittedAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export type AuthRole = 'public' | 'admin' | 'judge' | 'unauthorized';

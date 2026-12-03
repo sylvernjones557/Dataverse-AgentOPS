@@ -259,6 +259,10 @@
           "type": "array",
           "description": "1 to 3 student names."
         },
+        "memberContacts": {
+          "type": "array",
+          "description": "1 to 3 student member contacts containing name, email, and mobile."
+        },
         "registrationStatus": {
           "type": "string",
           "enum": ["Registered", "Checked In", "Withdrawn"]
@@ -624,6 +628,72 @@
         }
       },
       "required": ["id", "action", "actorEmail", "reason", "details", "createdAt"]
+    },
+    "QrRegistration": {
+      "title": "QrRegistration",
+      "description": "Short-lived single-use QR registration session for on-spot team intake without exposing problem codes or submitted PII.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "submitted", "imported", "cancelled"]
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "expiresAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "submission": {
+          "type": ["object", "null"],
+          "description": "Submitted student team payload without problem code."
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "collegeSuggestions": {
+          "type": "array",
+          "description": "Bounded list of unique registered college names (non-PII) for on-spot QR form autofill."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "submittedAt": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "token",
+        "status",
+        "createdByEmail",
+        "expiresAtIso",
+        "expiresAt",
+        "submission",
+        "teamId",
+        "createdAt",
+        "submittedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -674,6 +744,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Append-only admin audit log with zero judge access."
+    },
+    "/qrRegistrations/{token}": {
+      "schema": { "$ref": "#/entities/QrRegistration" },
+      "description": "Ephemeral single-use QR registration sessions for on-spot team intake."
     }
   }
 }

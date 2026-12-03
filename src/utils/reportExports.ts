@@ -23,6 +23,7 @@ import {
   sortFinalistsWithManualOrder,
 } from './scoring';
 import { isTeamEligible } from './teamEligibility';
+import { formatTeamContactsText } from './teamContacts';
 
 const A4_MARGIN_X = 24;
 const A4_HEADER_HEIGHT = 54;
@@ -734,6 +735,7 @@ export function buildAllTeamsReportWorkbooks(params: {
     'Team ID',
     'Team Name',
     'Member Names',
+    'Contact Details',
     'Department',
     'College',
     'Assigned Problem Code',
@@ -750,6 +752,7 @@ export function buildAllTeamsReportWorkbooks(params: {
     row.team.id,
     row.team.name,
     row.team.members.join(', ') || '—',
+    formatTeamContactsText(row.team),
     row.team.departmentName || '—',
     row.team.collegeName || '—',
     row.team.problemCode || '—',
@@ -839,6 +842,7 @@ export function buildAllTeamsReportWorkbooks(params: {
       'Team ID',
       'Team Name',
       'Member Names',
+      'Contact Details',
       'Department',
       'College',
       'Chit',
@@ -852,6 +856,7 @@ export function buildAllTeamsReportWorkbooks(params: {
       row.team.id,
       row.team.name,
       row.team.members.join(', ') || '—',
+      formatTeamContactsText(row.team, '\n'),
       row.team.departmentName || '—',
       row.team.collegeName || '—',
       row.team.problemCode || '—',
@@ -864,23 +869,24 @@ export function buildAllTeamsReportWorkbooks(params: {
     y = drawA4Table({
       doc,
       title: '1. All Teams Roster & Final Standings',
-      sectionNote: 'Complete team directory with progression status and official averaged totals.',
+      sectionNote: 'Complete team directory with student contact details, progression status, and official averaged totals.',
       head: pdfSummaryHead,
       body: pdfSummaryBody,
       startY: y,
-      fontSize: 7.6,
+      fontSize: 7.2,
       columnStyles: {
-        0: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
-        1: { cellWidth: 46, fontStyle: 'bold' },
-        2: { cellWidth: 108 },
-        3: { cellWidth: 124 },
-        4: { cellWidth: 76 },
-        5: { cellWidth: 120 },
-        6: { cellWidth: 46, halign: 'center' },
-        7: { cellWidth: 48, halign: 'right' },
-        8: { cellWidth: 66, halign: 'center' },
-        9: { cellWidth: 48, halign: 'right' },
-        10: { cellWidth: 58, halign: 'right', fontStyle: 'bold' },
+        0: { cellWidth: 32, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 40, fontStyle: 'bold' },
+        2: { cellWidth: 82 },
+        3: { cellWidth: 92 },
+        4: { cellWidth: 146 },
+        5: { cellWidth: 62 },
+        6: { cellWidth: 92 },
+        7: { cellWidth: 40, halign: 'center' },
+        8: { cellWidth: 42, halign: 'right' },
+        9: { cellWidth: 56, halign: 'center' },
+        10: { cellWidth: 42, halign: 'right' },
+        11: { cellWidth: 48, halign: 'right', fontStyle: 'bold' },
       },
     });
 
