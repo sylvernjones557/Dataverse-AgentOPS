@@ -87,12 +87,6 @@ import {
   validateRound1Completion,
   validateRound2Completion,
 } from '../utils/scoring';
-import {
-  exportCompleteEventArchive,
-  exportFinalWinnersReport,
-  exportRound1MasterReport,
-  exportShortlistedTeamsReport,
-} from '../utils/reportExports';
 
 const PRIMARY_ADMIN_EMAIL = 'sylvesterjones557@gmail.com';
 const JUDGE_EMAIL_DOMAIN = 'judge.agentops.local';
@@ -2163,26 +2157,14 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         `${shortlistedCount} teams shortlisted for Round 2 AGENTXEC`
       );
       showToast(
-        `Shortlist confirmed (${shortlistedCount} teams) — downloading Shortlisted Report`,
+        `Shortlist confirmed (${shortlistedCount} teams) — Shortlisted Report ready to download`,
         'success'
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, 'eventState/current');
       return;
     }
-
-    try {
-      exportShortlistedTeamsReport({
-        teams,
-        activeJudges,
-        allJudges: judges,
-        evaluations,
-        eventState: { ...eventState, shortlistConfirmed: true },
-      });
-    } catch (exportErr) {
-      console.error('Shortlisted report auto-export failed:', exportErr);
-    }
-  }, [teams, activeJudges, judges, evaluations, eventState, writeAuditEntry, showToast]);
+  }, [teams, judges, writeAuditEntry, showToast]);
 
   const startRound1 = useCallback(
     async (durationMinutes?: number) => {
@@ -2337,24 +2319,12 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           `Teams evaluated: ${validation.submittedCount}/${validation.expectedCount} (${validation.totalJudgeSubmissions ?? 0} total judge submissions)`
         );
         showToast(
-          'Round 1 completed & locked — Round 1 Master Report ready',
+          'Round 1 completed & locked — Round 1 Master Report ready to download',
           'success'
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'eventState/current');
         return;
-      }
-
-      try {
-        exportRound1MasterReport({
-          teams,
-          activeJudges,
-          allJudges: judges,
-          evaluations,
-          eventState: { ...eventState, round1Status: 'completed' },
-        });
-      } catch (exportErr) {
-        console.error('Round 1 report auto-export failed:', exportErr);
       }
     },
     [
@@ -2586,29 +2556,12 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           `Teams evaluated: ${validation.submittedCount}/${validation.expectedCount} (${validation.totalJudgeSubmissions ?? 0} total judge marks · ${eventState.round2ScoringMode})`
         );
         showToast(
-          'Round 2 completed & locked — Complete Event Archive ready',
+          'Round 2 completed & locked — Complete Event Archive ready to download',
           'success'
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'eventState/current');
         return;
-      }
-
-      try {
-        exportCompleteEventArchive({
-          teams,
-          activeJudges,
-          allJudges: judges,
-          evaluations,
-          eventState: {
-            ...eventState,
-            round2Status: 'completed',
-            manualFinalOrder: nextManualOrder,
-          },
-          overrideOrderIds: nextManualOrder.length > 0 ? nextManualOrder : undefined,
-        });
-      } catch (exportErr) {
-        console.error('Round 2 archive auto-export failed:', exportErr);
       }
     },
     [
@@ -2735,31 +2688,12 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           `${publishedStandings.length} finalist standings published (${eventState.round2ScoringMode}${effectiveManualOrder.length > 0 ? ' · manual rank order locked' : ''})`
         );
         showToast(
-          'Final Results published! Winners & Podium Report ready',
+          'Final Results published! Winners & Podium Report ready to download',
           'success'
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'eventConfig/public');
         return;
-      }
-
-      try {
-        exportFinalWinnersReport({
-          teams,
-          activeJudges,
-          allJudges: judges,
-          evaluations,
-          eventState: {
-            ...eventState,
-            finalResultsPublished: true,
-            manualFinalOrder:
-              effectiveManualOrder.length > 0 ? lockedOrderIds : [],
-          },
-          overrideOrderIds:
-            effectiveManualOrder.length > 0 ? lockedOrderIds : undefined,
-        });
-      } catch (exportErr) {
-        console.error('Winners report auto-export failed:', exportErr);
       }
     },
     [
