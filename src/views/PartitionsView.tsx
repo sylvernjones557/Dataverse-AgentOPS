@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import { useEffect, useState } from 'react';
 import { ChevronDown, Lock } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
@@ -56,7 +57,7 @@ export function PartitionsView() {
   const isLocked = eventState.round1Status === 'completed';
 
   const activeTeams = [...teams]
-    .filter((t) => t.registrationStatus !== 'Withdrawn')
+    .filter(isTeamEligible)
     .sort((a, b) => compareTeamIds(a.id, b.id));
 
   return (

@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import { useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
@@ -23,7 +24,7 @@ export function ProgressView() {
   const activeTeams = useMemo(
     () =>
       teams
-        .filter((t) => t.registrationStatus !== 'Withdrawn')
+        .filter(isTeamEligible)
         .sort((a, b) => compareTeamIds(a.id, b.id)),
     [teams]
   );

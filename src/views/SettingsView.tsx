@@ -754,7 +754,7 @@ export function SettingsView() {
               Governance Audit Trail ({auditLogs.length})
             </h2>
             <p className="text-[12.5px] text-text-secondary">
-              Append-only log of round starts, locks, overrides, Round 2 exception modes, and reopenings.
+              Append-only record of admin changes, judge sign-ins and evaluation activity, chit assignments, shortlist changes, and round lifecycle events.
             </p>
             {auditLogs.length === 0 ? (
               <p className="text-[13px] text-text-secondary py-4">

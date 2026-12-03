@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, Lock, Minus, Plus, Unlock } from 'lucide-react';
 import { AppleModal } from '../components/AppleModal';
@@ -39,7 +40,7 @@ export function Round2AgentXecView() {
   const shortlistedTeams = useMemo(
     () =>
       teams
-        .filter((t) => t.shortlisted && t.registrationStatus !== 'Withdrawn')
+        .filter((t) => t.shortlisted && isTeamEligible(t))
         .sort((a, b) => compareTeamIds(a.id, b.id)),
     [teams]
   );

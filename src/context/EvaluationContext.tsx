@@ -54,6 +54,7 @@ import {
 import {
   AdminUser,
   AllocationHistoryEntry,
+  ApplicationType,
   AuditActionType,
   AuditLogEntry,
   AuthRole,
@@ -72,8 +73,10 @@ import {
   Round2ScoringMode,
   RoundPhase,
   Team,
+  TeamReviewStatus,
   ViewId,
 } from '../types/evaluation';
+import { collegeDepartmentKey, isTeamEligible } from '../utils/teamEligibility';
 import {
   compareTeamIds,
   getTeamFinalSummary,
@@ -147,6 +150,8 @@ interface EvaluationContextValue {
   registerTeam: (input: {
     name: string;
     collegeName: string;
+    departmentName: string;
+    applicationType: ApplicationType;
     members: string[];
     registrationStatus: RegistrationStatus;
     problemCode?: string;
@@ -156,12 +161,15 @@ interface EvaluationContextValue {
     updates: {
       name: string;
       collegeName: string;
+      departmentName: string;
+      applicationType: ApplicationType;
       members: string[];
       registrationStatus: RegistrationStatus;
       problemCode?: string;
     }
   ) => Promise<void>;
   deleteTeam: (teamId: string) => Promise<void>;
+  reviewTeamRegistration: (teamId: string, decision: 'approved' | 'rejected') => Promise<void>;
   createProblemStatement: (input: {
     title: string;
     domain: string;
@@ -264,12 +272,12 @@ function makeId(prefix: string): string {
 }
 
 function computeTeamAllowedJudgeEmails(
-  team: Pick<Team, 'registrationStatus' | 'partitionId' | 'shortlisted'>,
+  team: Pick<Team, 'registrationStatus' | 'partitionId' | 'shortlisted' | 'reviewStatus'>,
   eventState: EventState,
   judges: Judge[],
   partitions: Partition[]
 ): string[] {
-  if (team.registrationStatus === 'Withdrawn') return [];
+  if (!isTeamEligible(team as Pick<Team, 'registrationStatus' | 'reviewStatus'>)) return [];
   const active = judges.filter((j) => j.active && j.email.trim().length > 0);
   const activeEmails = active.map((j) => j.email.trim().toLowerCase());
 
@@ -591,6 +599,22 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         }
       }
 
+      if (intendedLoginRole && (adminVerified || (judgeRecord && judgeRecord.active))) {
+        const auditId = makeId('audit');
+        try {
+          await setDoc(doc(db, 'auditLogs', auditId), {
+            id: auditId,
+            action: 'sign_in',
+            actorEmail: emailLower,
+            reason: `${adminVerified ? 'Admin' : 'Judge'} signed in`,
+            details: `Successful ${intendedLoginRole} login${judgeRecord ? ` · slot ${judgeRecord.id}` : ''}`,
+            createdAt: serverTimestamp(),
+          });
+        } catch (auditError) {
+          console.warn('Could not write sign-in audit entry:', auditError);
+        }
+      }
+
       setIntendedLoginRole(null);
       setAuthLoading(false);
     });
@@ -859,6 +883,22 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
   );
 
   const signOutAccount = useCallback(async () => {
+    const user = auth.currentUser;
+    if (user?.email) {
+      const auditId = makeId('audit');
+      try {
+        await setDoc(doc(db, 'auditLogs', auditId), {
+          id: auditId,
+          action: 'sign_out',
+          actorEmail: user.email.toLowerCase(),
+          reason: 'User signed out',
+          details: 'Workspace session ended by user action.',
+          createdAt: serverTimestamp(),
+        });
+      } catch (auditError) {
+        console.warn('Could not write sign-out audit entry:', auditError);
+      }
+    }
     await signOut(auth);
     setWorkspaceRoleOverride(null);
     setTeams([]);
@@ -977,12 +1017,17 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           publishedStandings: next.publishedStandings ?? [],
           updatedAt: serverTimestamp(),
         });
+        await writeAuditEntry(
+          'update_event_config',
+          'Admin updated public event configuration',
+          `Updated fields: ${Object.keys(updates).join(', ')}`
+        );
         showToast('Public DATAVERSE event details updated', 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'eventConfig/public');
       }
     },
-    [publicConfig, showToast]
+    [publicConfig, showToast, writeAuditEntry]
   );
 
   const setRoundDuration = useCallback(
@@ -993,6 +1038,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           [round === 'round1' ? 'round1DurationMinutes' : 'round2DurationMinutes']: clean,
           updatedAt: serverTimestamp(),
         });
+        await writeAuditEntry(
+          'update_event_config',
+          `Admin changed ${round === 'round1' ? 'Round 1' : 'Round 2'} duration`,
+          `Configured allowance: ${clean} minutes`
+        );
         showToast(
           `${round === 'round1' ? 'Round 1' : 'Round 2'} time allowance set to ${clean} min`,
           'success'
@@ -1001,26 +1051,35 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         handleFirestoreError(err, OperationType.UPDATE, 'eventConfig/public');
       }
     },
-    [showToast]
+    [showToast, writeAuditEntry]
   );
 
   const registerTeam = useCallback(
     async (input: {
       name: string;
       collegeName: string;
+      departmentName: string;
+      applicationType: ApplicationType;
       members: string[];
       registrationStatus: RegistrationStatus;
       problemCode?: string;
     }): Promise<string> => {
       const cleanName = input.name.trim().slice(0, 100);
       const cleanCollege = input.collegeName.trim().slice(0, 160);
+      const cleanDepartment = input.departmentName.trim().slice(0, 120);
       const cleanMembers = input.members.map((m) => m.trim()).filter(Boolean).slice(0, 3);
       const cleanProblemCode = (input.problemCode || '').trim();
-      if (!cleanName || !cleanCollege || cleanMembers.length === 0) {
+      if (!cleanName || !cleanCollege || !cleanDepartment || cleanMembers.length === 0) {
         throw new Error(
-          'Team name, college name, and 1 to 3 student names are required.'
+          'Team name, college name, department name, and 1 to 3 student names are required.'
         );
       }
+      const duplicateKey = collegeDepartmentKey(cleanCollege, cleanDepartment);
+      const isDuplicateCollegeDepartment = teams.some(
+        (team) => team.collegeDepartmentKey === duplicateKey
+      );
+      const reviewStatus: TeamReviewStatus = isDuplicateCollegeDepartment ? 'pending' : 'approved';
+      const applicationType: ApplicationType = input.applicationType === 'on_spot' ? 'on_spot' : 'online';
 
       const counterRef = doc(db, 'counters', 'teamSeq');
       let generatedId = 'AG-01';
@@ -1052,6 +1111,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
               registrationStatus: input.registrationStatus,
               partitionId: targetPartition,
               shortlisted: false,
+              reviewStatus,
             },
             eventState,
             judges,
@@ -1067,6 +1127,10 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             id: generatedId,
             name: cleanName,
             collegeName: cleanCollege,
+            departmentName: cleanDepartment,
+            collegeDepartmentKey: duplicateKey,
+            applicationType,
+            reviewStatus,
             members: cleanMembers,
             registrationStatus: input.registrationStatus,
             problemCode: cleanProblemCode,
@@ -1077,14 +1141,16 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             updatedAt: serverTimestamp(),
           });
 
-          tx.set(doc(db, 'publicTeams', generatedId), {
-            teamId: generatedId,
-            name: input.name.trim(),
-            initials: getTeamInitials(input.name),
-            registrationStatus: input.registrationStatus,
-            isPublic: true,
-            updatedAt: serverTimestamp(),
-          });
+          if (reviewStatus === 'approved') {
+            tx.set(doc(db, 'publicTeams', generatedId), {
+              teamId: generatedId,
+              name: input.name.trim(),
+              initials: getTeamInitials(input.name),
+              registrationStatus: input.registrationStatus,
+              isPublic: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
 
           if (cleanProblemCode && problemExists) {
             tx.update(doc(db, 'problemStatements', cleanProblemCode), {
@@ -1095,13 +1161,23 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           }
         });
 
-        showToast(`Registered ${generatedId} — ${input.name.trim()}`, 'success');
+        await writeAuditEntry(
+          'manage_team',
+          `Admin registered ${generatedId}`,
+          `${cleanName} · ${cleanCollege} · ${cleanDepartment} · ${applicationType} · ${reviewStatus} · ${cleanMembers.length} member(s) · problem ${cleanProblemCode || 'unassigned'}`
+        );
+        showToast(
+          isDuplicateCollegeDepartment
+            ? `Registered ${generatedId} — ${input.name.trim()} (Review Needed: same college + department)`
+            : `Registered ${generatedId} — ${input.name.trim()}`,
+          isDuplicateCollegeDepartment ? 'warning' : 'success'
+        );
         return generatedId;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `teams/${generatedId}`);
       }
     },
-    [eventState, judges, partitions, showToast]
+    [eventState, judges, partitions, teams, showToast, writeAuditEntry]
   );
 
   const updateTeamDetails = useCallback(
@@ -1110,6 +1186,8 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       updates: {
         name: string;
         collegeName: string;
+        departmentName: string;
+        applicationType: ApplicationType;
         members: string[];
         registrationStatus: RegistrationStatus;
         problemCode?: string;
@@ -1119,21 +1197,34 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       if (!existingTeam) return;
       const cleanName = updates.name.trim().slice(0, 100);
       const cleanCollege = updates.collegeName.trim().slice(0, 160);
+      const cleanDepartment = updates.departmentName.trim().slice(0, 120);
       const cleanMembers = updates.members
         .map((m) => m.trim())
         .filter(Boolean)
         .slice(0, 3);
-      if (!cleanName || !cleanCollege || cleanMembers.length === 0) {
+      if (!cleanName || !cleanCollege || !cleanDepartment || cleanMembers.length === 0) {
         throw new Error(
-          'Team name, college name, and 1 to 3 student names are required.'
+          'Team name, college name, department name, and 1 to 3 student names are required.'
         );
       }
+      const duplicateKey = collegeDepartmentKey(cleanCollege, cleanDepartment);
+      const isDuplicateCollegeDepartment = teams.some(
+        (team) => team.id !== teamId && team.collegeDepartmentKey === duplicateKey
+      );
+      const reviewStatus: TeamReviewStatus = isDuplicateCollegeDepartment
+        ? 'pending'
+        : existingTeam.reviewStatus === 'rejected'
+        ? 'rejected'
+        : 'approved';
+      const applicationType: ApplicationType =
+        updates.applicationType === 'on_spot' ? 'on_spot' : 'online';
 
       const allowedEmails = computeTeamAllowedJudgeEmails(
         {
           registrationStatus: updates.registrationStatus,
           partitionId: existingTeam.partitionId,
           shortlisted: existingTeam.shortlisted,
+          reviewStatus,
         },
         eventState,
         judges,
@@ -1150,20 +1241,28 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         batch.update(doc(db, 'teams', teamId), {
           name: cleanName,
           collegeName: cleanCollege,
+          departmentName: cleanDepartment,
+          collegeDepartmentKey: duplicateKey,
+          applicationType,
+          reviewStatus,
           members: cleanMembers,
           registrationStatus: updates.registrationStatus,
           problemCode: nextProblemCode,
           assignedJudgeEmails: allowedEmails,
           updatedAt: serverTimestamp(),
         });
-        batch.set(doc(db, 'publicTeams', teamId), {
-          teamId,
-          name: cleanName,
-          initials: getTeamInitials(cleanName),
-          registrationStatus: updates.registrationStatus,
-          isPublic: true,
-          updatedAt: serverTimestamp(),
-        });
+        if (reviewStatus === 'approved') {
+          batch.set(doc(db, 'publicTeams', teamId), {
+            teamId,
+            name: cleanName,
+            initials: getTeamInitials(cleanName),
+            registrationStatus: updates.registrationStatus,
+            isPublic: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.delete(doc(db, 'publicTeams', teamId));
+        }
 
         if (updates.problemCode !== undefined && updates.problemCode !== existingTeam.problemCode) {
           if (existingTeam.problemCode) {
@@ -1182,12 +1281,65 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         }
 
         await batch.commit();
+        await writeAuditEntry(
+          'manage_team',
+          `Admin updated ${teamId}`,
+          `${cleanName} · status ${updates.registrationStatus} · problem ${nextProblemCode || 'unassigned'}`
+        );
         showToast(`Updated ${teamId}`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
       }
     },
-    [teams, eventState, judges, partitions, showToast]
+    [teams, eventState, judges, partitions, showToast, writeAuditEntry]
+  );
+
+  const reviewTeamRegistration = useCallback(
+    async (teamId: string, decision: 'approved' | 'rejected') => {
+      const team = teams.find((t) => t.id === teamId);
+      if (!team) return;
+      const nextAllowed = computeTeamAllowedJudgeEmails(
+        { ...team, reviewStatus: decision },
+        eventState,
+        judges,
+        partitions
+      );
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'teams', teamId), {
+          reviewStatus: decision,
+          assignedJudgeEmails: nextAllowed,
+          updatedAt: serverTimestamp(),
+        });
+        if (decision === 'approved') {
+          batch.set(doc(db, 'publicTeams', teamId), {
+            teamId,
+            name: team.name,
+            initials: getTeamInitials(team.name),
+            registrationStatus: team.registrationStatus,
+            isPublic: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.delete(doc(db, 'publicTeams', teamId));
+        }
+        await batch.commit();
+        await writeAuditEntry(
+          'review_registration',
+          `Admin ${decision} registration ${teamId}`,
+          `${team.name} · ${team.collegeName ?? ''} · ${team.departmentName ?? ''}`
+        );
+        showToast(
+          decision === 'approved'
+            ? `${teamId} accepted and is now an active team`
+            : `${teamId} rejected and kept out of judging`,
+          decision === 'approved' ? 'success' : 'warning'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
+      }
+    },
+    [teams, eventState, judges, partitions, showToast, writeAuditEntry]
   );
 
   const deleteTeam = useCallback(
@@ -1212,12 +1364,17 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         }
 
         await batch.commit();
+        await writeAuditEntry(
+          'manage_team',
+          `Admin deleted ${teamId}`,
+          `${existingTeam.name} · deleted ${teamEvals.length} evaluation record(s) · freed ${existingTeam.problemCode || 'no chit'}`
+        );
         showToast(`Team ${teamId} (${existingTeam.name}) deleted`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `teams/${teamId}`);
       }
     },
-    [teams, evaluations, showToast]
+    [teams, evaluations, showToast, writeAuditEntry]
   );
 
   const createProblemStatement = useCallback(
@@ -1254,6 +1411,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           });
         });
 
+        await writeAuditEntry(
+          'manage_problem',
+          `Admin created problem ${generatedCode}`,
+          `${input.title.trim()} · domain ${input.domain.trim() || 'General AI Agents'}`
+        );
         showToast(`Created problem statement ${generatedCode}`, 'success');
         return generatedCode;
       } catch (err) {
@@ -1264,7 +1426,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         );
       }
     },
-    [activeJudges, showToast]
+    [activeJudges, showToast, writeAuditEntry]
   );
 
   const updateProblemStatement = useCallback(
@@ -1279,6 +1441,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           description: updates.description.trim(),
           updatedAt: serverTimestamp(),
         });
+        await writeAuditEntry(
+          'manage_problem',
+          `Admin updated problem ${code}`,
+          `${updates.title.trim()} · domain ${updates.domain.trim() || 'General AI Agents'}`
+        );
         showToast(`Updated ${code}`, 'success');
       } catch (err) {
         handleFirestoreError(
@@ -1288,7 +1455,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         );
       }
     },
-    [showToast]
+    [showToast, writeAuditEntry]
   );
 
   const deleteProblemStatement = useCallback(
@@ -1308,12 +1475,18 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         }
         batch.delete(doc(db, 'problemStatements', code));
         await batch.commit();
+        const clearedTeams = teams.filter((team) => team.problemCode === code);
+        await writeAuditEntry(
+          'manage_problem',
+          `Admin deleted problem ${code}`,
+          `${existingProb.title} · cleared from ${clearedTeams.length} team(s)`
+        );
         showToast(`Problem statement ${code} deleted`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `problemStatements/${code}`);
       }
     },
-    [problemStatements, teams, showToast]
+    [problemStatements, teams, showToast, writeAuditEntry]
   );
 
   const assignProblemToTeam = useCallback(
@@ -1384,6 +1557,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           });
         });
 
+        await writeAuditEntry(
+          'assign_problem',
+          `Admin changed chit for ${input.teamId}`,
+          `New chit: ${input.problemCode || 'unassigned'} · ${input.reason.trim() || 'Physical chit draw allocation'}`
+        );
         showToast(
           input.problemCode
             ? `Assigned ${input.problemCode} to ${input.teamId}`
@@ -1401,7 +1579,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         handleFirestoreError(err, OperationType.UPDATE, `teams/${input.teamId}`);
       }
     },
-    [showToast]
+    [showToast, writeAuditEntry]
   );
 
   const updateJudgeAccount = useCallback(
@@ -1575,6 +1753,11 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           nextJudges,
           nextPartitions
         );
+        await writeAuditEntry(
+          'manage_judge',
+          `Admin updated ${judgeId.toUpperCase()} account`,
+          `${updates.name.trim() || judgeId.toUpperCase()} · ${normalizedEmail} · ${updates.active ? 'active' : 'inactive'}${updates.newPassword?.trim() ? ' · credentials provisioned/updated' : ''}`
+        );
         showToast(
           updates.newPassword?.trim()
             ? `Saved & provisioned login for ${cleanUsername}`
@@ -1591,6 +1774,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       eventState,
       syncAllTeamAndProblemPermissions,
       showToast,
+      writeAuditEntry,
     ]
   );
 
@@ -1643,7 +1827,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       });
 
       const activeTeams = [...teams]
-        .filter((t) => t.registrationStatus !== 'Withdrawn')
+        .filter(isTeamEligible)
         .sort((a, b) => compareTeamIds(a.id, b.id));
 
       const chunkSize = Math.ceil(activeTeams.length / clampedCount);
@@ -1715,11 +1899,16 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           assignedJudgeEmails: allowed,
           updatedAt: serverTimestamp(),
         });
+        await writeAuditEntry(
+          'shortlist_change',
+          `Admin ${nextShortlisted ? 'advanced' : 'removed'} ${teamId}`,
+          `Shortlist changed to ${nextShortlisted ? 'advanced to Round 2' : 'not shortlisted'}.`
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `teams/${teamId}`);
       }
     },
-    [teams, eventState, judges, partitions]
+    [teams, eventState, judges, partitions, writeAuditEntry]
   );
 
   const confirmShortlist = useCallback(async () => {
@@ -1980,7 +2169,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
   const startRound2 = useCallback(
     async (durationMinutes?: number) => {
       const shortlistedCount = teams.filter(
-        (t) => t.shortlisted && t.registrationStatus !== 'Withdrawn'
+        (t) => t.shortlisted && isTeamEligible(t)
       ).length;
       if (shortlistedCount === 0) {
         showToast('Confirm shortlisted teams before starting Round 2.', 'warning');
@@ -2159,7 +2348,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     }
 
     const shortlisted = teams.filter(
-      (t) => t.shortlisted && t.registrationStatus !== 'Withdrawn'
+      (t) => t.shortlisted && isTeamEligible(t)
     );
     const ranked = shortlisted
       .map((team) => {
@@ -2356,8 +2545,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         recommendation: existingLocal.recommendation,
         remarks: existingLocal.remarks,
       });
+      await writeAuditEntry(
+        'reopen_evaluation',
+        `Round 1 evaluation reopened · ${teamId} · ${judgeId.toUpperCase()}`,
+        'Judge reopened their submitted evaluation for editing.'
+      );
     },
-    [evaluations, upsertEvaluation]
+    [evaluations, upsertEvaluation, writeAuditEntry]
   );
 
   const saveRound2Draft = useCallback(
@@ -2415,8 +2609,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         recommendation: '',
         remarks: existingLocal.remarks,
       });
+      await writeAuditEntry(
+        'reopen_evaluation',
+        `Round 2 evaluation reopened · ${teamId} · ${judgeId.toUpperCase()}`,
+        'Judge reopened their submitted evaluation for editing.'
+      );
     },
-    [evaluations, upsertEvaluation]
+    [evaluations, upsertEvaluation, writeAuditEntry]
   );
 
   const seedSampleEventData = useCallback(async () => {
@@ -2427,6 +2626,8 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       await registerTeam({
         name: t.name,
         collegeName: t.collegeName,
+        departmentName: 'General',
+        applicationType: 'online',
         members: t.members,
         registrationStatus: 'Registered',
       });
@@ -2474,6 +2675,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       setRoundDuration,
       registerTeam,
       updateTeamDetails,
+      reviewTeamRegistration,
       deleteTeam,
       createProblemStatement,
       updateProblemStatement,
@@ -2542,6 +2744,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       setRoundDuration,
       registerTeam,
       updateTeamDetails,
+      reviewTeamRegistration,
       deleteTeam,
       createProblemStatement,
       updateProblemStatement,

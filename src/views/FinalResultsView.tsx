@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import { useMemo } from 'react';
 import { Award, Download, FileText, Printer } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
@@ -38,7 +39,7 @@ export function FinalResultsView() {
     }
 
     const shortlisted = teams.filter(
-      (t) => t.shortlisted && t.registrationStatus !== 'Withdrawn'
+      (t) => t.shortlisted && isTeamEligible(t)
     );
     return shortlisted
       .map((team) => {

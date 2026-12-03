@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -280,7 +281,7 @@ export function LandingPageView() {
   }, [mobileMenuOpen]);
 
   const activePublicTeams = useMemo(
-    () => publicTeams.filter((t) => t.registrationStatus !== 'Withdrawn'),
+    () => publicTeams.filter(isTeamEligible),
     [publicTeams]
   );
 

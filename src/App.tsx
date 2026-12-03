@@ -6,6 +6,7 @@
 import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
+import { AllTeamsView } from './views/AllTeamsView';
 import { EvaluationProvider, useEvaluation } from './context/EvaluationContext';
 import { FinalResultsView } from './views/FinalResultsView';
 import { LandingPageView } from './views/LandingPageView';
@@ -68,6 +69,8 @@ function WorkspaceRouter() {
         ) : (
           <OverviewView />
         );
+      case 'all-teams':
+        return isAdmin ? <AllTeamsView /> : <OverviewView />;
       case 'settings':
         return isAdmin ? <SettingsView /> : <OverviewView />;
     }

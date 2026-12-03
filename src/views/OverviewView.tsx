@@ -1,3 +1,4 @@
+import { isTeamEligible } from '../utils/teamEligibility';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -51,7 +52,7 @@ export function OverviewView() {
   const activeTeams = useMemo(
     () =>
       teams
-        .filter((t) => t.registrationStatus !== 'Withdrawn')
+        .filter(isTeamEligible)
         .sort((a, b) => compareTeamIds(a.id, b.id)),
     [teams]
   );

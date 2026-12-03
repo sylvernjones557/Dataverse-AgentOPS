@@ -8,6 +8,7 @@ import {
   Round2ScoringMode,
   Team,
 } from '../types/evaluation';
+import { isTeamEligible } from './teamEligibility';
 
 export function sumRound1(scores: Round1Scores): number {
   const total =
@@ -81,7 +82,7 @@ export function getExpectedRound1JudgeIds(
   activeJudges: Judge[],
   partitions: Partition[]
 ): ('j1' | 'j2')[] {
-  if (team.registrationStatus === 'Withdrawn') return [];
+  if (!isTeamEligible(team)) return [];
   const activeIds = activeJudges.map((j) => j.id);
   if (eventState.partitionMode === 'enabled') {
     const part = partitions.find((p) => p.id === team.partitionId);
@@ -272,7 +273,7 @@ export function validateRound1Completion(
   evaluations: EvaluationRecord[]
 ): CompletionValidationResult {
   const activeTeams = teams
-    .filter((t) => t.registrationStatus !== 'Withdrawn')
+    .filter(isTeamEligible)
     .sort((a, b) => compareTeamIds(a.id, b.id));
 
   let expectedCount = 0;
@@ -324,7 +325,7 @@ export function validateRound2Completion(
   evaluations: EvaluationRecord[]
 ): CompletionValidationResult {
   const shortlistedTeams = teams
-    .filter((t) => t.shortlisted && t.registrationStatus !== 'Withdrawn')
+    .filter((t) => t.shortlisted && isTeamEligible(t))
     .sort((a, b) => compareTeamIds(a.id, b.id));
 
   const expectedIds = getExpectedRound2JudgeIds(eventState, activeJudges);

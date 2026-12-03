@@ -12,6 +12,7 @@ import {
   Menu,
   PanelLeft,
   Settings,
+  Table2,
   Terminal,
   Trophy,
   Users,
@@ -98,6 +99,8 @@ export function LayoutShell({
         return 'AgentXec · Round 2';
       case 'final-results':
         return 'Final Results';
+      case 'all-teams':
+        return 'All Teams';
       case 'settings':
         return 'Settings & Audit';
     }
@@ -117,6 +120,8 @@ export function LayoutShell({
           : 'Shortlisted Teams';
       case 'final-results':
         return 'Combined Standings';
+      case 'all-teams':
+        return 'All Teams Master Sheet';
       case 'settings':
         return 'Problems, Judges & Audit';
       default:
@@ -311,6 +316,15 @@ export function LayoutShell({
                   <p className="px-3 pb-1 text-[11px] font-semibold text-[#98989D] tracking-[0.02em]">
                     Administration
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('all-teams')}
+                    aria-current={activeView === 'all-teams' ? 'page' : undefined}
+                    className={navLinkClass(activeView === 'all-teams')}
+                  >
+                    <Table2 className={iconClass(activeView === 'all-teams')} />
+                    <span>All Teams Sheet</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleNavClick('settings')}
@@ -681,14 +695,24 @@ export function LayoutShell({
                   </button>
                 )}
                 {isAdminView && (
-                  <button
-                    type="button"
-                    onClick={() => handleNavClick('settings')}
-                    className={mobileNavLinkClass(activeView === 'settings')}
-                  >
-                    <Settings className={iconClass(activeView === 'settings')} />
-                    <span>Settings &amp; Audit</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick('all-teams')}
+                      className={mobileNavLinkClass(activeView === 'all-teams')}
+                    >
+                      <Table2 className={iconClass(activeView === 'all-teams')} />
+                      <span>All Teams Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick('settings')}
+                      className={mobileNavLinkClass(activeView === 'settings')}
+                    >
+                      <Settings className={iconClass(activeView === 'settings')} />
+                      <span>Settings &amp; Audit</span>
+                    </button>
+                  </>
                 )}
               </div>
 

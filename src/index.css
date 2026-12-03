@@ -398,4 +398,48 @@
     border: 1px solid #d1d5db !important;
     box-shadow: none !important;
   }
+
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+
+  .all-teams-print-table {
+    width: 100% !important;
+    overflow: visible !important;
+    border-radius: 0 !important;
+  }
+
+  .all-teams-print-table table {
+    width: 100% !important;
+    table-layout: auto !important;
+    font-size: 8pt !important;
+  }
+
+  .all-teams-print-table thead {
+    display: table-header-group;
+  }
+
+  .all-teams-print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .all-teams-print-table th,
+  .all-teams-print-table td {
+    color: #111827 !important;
+    border-color: #cbd5e1 !important;
+    padding: 4px 5px !important;
+    white-space: normal !important;
+    vertical-align: top !important;
+  }
+
+  .all-teams-print-table th {
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+  }
+
+  .all-teams-print-table tr:nth-child(even) {
+    background: #f8fafc !important;
+  }
 }

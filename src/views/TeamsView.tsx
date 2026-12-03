@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
-import { ProblemStatement, RegistrationStatus, Team } from '../types/evaluation';
+import { ApplicationType, ProblemStatement, RegistrationStatus, Team } from '../types/evaluation';
+import { collegeDepartmentKey } from '../utils/teamEligibility';
 import {
   compareTeamIds,
   formatScore,
@@ -34,6 +35,7 @@ export function TeamsView() {
     registerTeam,
     updateTeamDetails,
     deleteTeam,
+    reviewTeamRegistration,
     assignProblemToTeam,
     showToast,
   } = useEvaluation();
@@ -42,6 +44,66 @@ export function TeamsView() {
 
   const chitUsageCount = (prob: ProblemStatement) =>
     prob.assignedTeamIds?.length ?? (prob.assignedTeamId ? 1 : 0);
+
+  const collegeSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          teams
+            .map((team) => team.collegeName?.trim())
+            .filter((name): name is string => Boolean(name))
+        )
+      ).sort((a, b) => a.localeCompare(b)),
+    [teams]
+  );
+
+  const reviewBadges = (team: Team) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span
+        className={`rounded-[6px] border px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide ${
+          team.applicationType === 'on_spot'
+            ? 'border-[#FF9F0A]/40 bg-[#FF9F0A]/15 text-[#FF9F0A]'
+            : 'border-[#0A84FF]/30 bg-[#0A84FF]/10 text-[#64D2FF]'
+        }`}
+      >
+        {team.applicationType === 'on_spot' ? 'ON-SPOT' : 'ONLINE'}
+      </span>
+      {(team.reviewStatus ?? 'approved') !== 'approved' && (
+        <span
+          className={`rounded-[6px] border px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide ${
+            team.reviewStatus === 'pending'
+              ? 'border-warning/40 bg-warning/15 text-warning'
+              : 'border-danger/40 bg-danger/15 text-danger'
+          }`}
+        >
+          {team.reviewStatus === 'pending' ? 'REVIEW NEEDED' : 'REJECTED'}
+        </span>
+      )}
+    </div>
+  );
+
+  const reviewActions = (team: Team) =>
+    isAdmin &&
+    team.reviewStatus === 'pending' ? (
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => void reviewTeamRegistration(team.id, 'approved')}
+          className="min-h-8 rounded-[8px] border border-success/40 bg-success/10 px-2.5 text-[11px] font-semibold text-success hover:bg-success/20"
+          title="Accept this registration"
+        >
+          Accept
+        </button>
+        <button
+          type="button"
+          onClick={() => void reviewTeamRegistration(team.id, 'rejected')}
+          className="min-h-8 rounded-[8px] border border-danger/40 bg-danger/10 px-2.5 text-[11px] font-semibold text-danger hover:bg-danger/20"
+          title="Reject this registration"
+        >
+          Reject
+        </button>
+      </div>
+    ) : null;
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -54,11 +116,25 @@ export function TeamsView() {
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
   const [teamNameInput, setTeamNameInput] = useState('');
   const [collegeNameInput, setCollegeNameInput] = useState('');
+  const [departmentNameInput, setDepartmentNameInput] = useState('');
+  const [applicationTypeInput, setApplicationTypeInput] = useState<ApplicationType>('online');
+  const [duplicateDepartmentAlert, setDuplicateDepartmentAlert] = useState(false);
   const [membersInput, setMembersInput] = useState<string[]>(['', '']);
   const [regStatusInput, setRegStatusInput] =
     useState<RegistrationStatus>('Registered');
   const [problemCodeInput, setProblemCodeInput] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
+
+  const isDuplicateDepartmentInput = Boolean(
+    collegeNameInput.trim() &&
+      departmentNameInput.trim() &&
+      teams.some(
+        (team) =>
+          team.id !== editingTeam?.id &&
+          team.collegeDepartmentKey ===
+            collegeDepartmentKey(collegeNameInput, departmentNameInput)
+      )
+  );
 
   // Delete confirmation
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
@@ -175,6 +251,9 @@ export function TeamsView() {
     setEditingTeam(null);
     setTeamNameInput('');
     setCollegeNameInput('');
+    setDepartmentNameInput('');
+    setApplicationTypeInput('online');
+    setDuplicateDepartmentAlert(false);
     setMembersInput(['', '']);
     setRegStatusInput('Registered');
     setProblemCodeInput('');
@@ -185,6 +264,9 @@ export function TeamsView() {
     setEditingTeam(team);
     setTeamNameInput(team.name);
     setCollegeNameInput(team.collegeName ?? '');
+    setDepartmentNameInput(team.departmentName ?? '');
+    setApplicationTypeInput(team.applicationType ?? 'online');
+    setDuplicateDepartmentAlert(false);
     setMembersInput(team.members.length > 0 ? [...team.members] : ['']);
     setRegStatusInput(team.registrationStatus);
     setProblemCodeInput(team.problemCode || '');
@@ -209,6 +291,20 @@ export function TeamsView() {
       showToast('College name is required.', 'warning');
       return;
     }
+    if (!departmentNameInput.trim()) {
+      showToast('Department name is required.', 'warning');
+      return;
+    }
+    const key = collegeDepartmentKey(collegeNameInput, departmentNameInput);
+    const duplicate = teams.some(
+      (team) => team.id !== editingTeam?.id && team.collegeDepartmentKey === key
+    );
+    if (duplicate && editingTeam?.reviewStatus !== 'pending') {
+      showToast(
+        'Same college and department already registered — this team will be saved as Review Needed.',
+        'warning'
+      );
+    }
     if (cleanMembers.length === 0 || cleanMembers.length > 3) {
       showToast('Enter between 1 and 3 student names.', 'warning');
       return;
@@ -219,6 +315,8 @@ export function TeamsView() {
         await updateTeamDetails(editingTeam.id, {
           name: teamNameInput,
           collegeName: collegeNameInput,
+          departmentName: departmentNameInput,
+          applicationType: applicationTypeInput,
           members: cleanMembers,
           registrationStatus: regStatusInput,
           problemCode: problemCodeInput,
@@ -227,6 +325,8 @@ export function TeamsView() {
         await registerTeam({
           name: teamNameInput,
           collegeName: collegeNameInput,
+          departmentName: departmentNameInput,
+          applicationType: applicationTypeInput,
           members: cleanMembers,
           registrationStatus: regStatusInput,
           problemCode: problemCodeInput,
@@ -480,12 +580,15 @@ export function TeamsView() {
                             {team.collegeName}
                           </p>
                         )}
+                        <div className="mt-1">{reviewBadges(team)}</div>
                         <p className="text-[13px] text-text-secondary truncate">
+                          {team.departmentName ? `${team.departmentName} · ` : ''}
                           {team.members.join(', ')}
                         </p>
                       </div>
                     </button>
                     <div className="flex flex-wrap items-center gap-4">
+                      {reviewActions(team)}
                       <span className="font-mono text-[12px] text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
                         {team.problemCode || 'No Chit'}
                       </span>
@@ -605,8 +708,11 @@ export function TeamsView() {
                     {team.collegeName && (
                       <p className="text-[12.5px] font-medium text-[#98989D] truncate">
                         {team.collegeName}
+                        {team.departmentName ? ` · ${team.departmentName}` : ''}
                       </p>
                     )}
+                    <div>{reviewBadges(team)}</div>
+                    {reviewActions(team)}
 
                     <p className="text-[13.5px] text-text-secondary leading-snug">
                       {team.members.join(', ')}
@@ -704,13 +810,77 @@ export function TeamsView() {
           </span>
           <input
             type="text"
+            list="known-colleges"
             maxLength={160}
             value={collegeNameInput}
             onChange={(e) => setCollegeNameInput(e.target.value)}
-            placeholder="e.g., Loyola College, Chennai"
+            placeholder="Start typing a registered college name…"
             className="min-h-11 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] text-[14px] text-on-surface focus:border-[#0A84FF] focus:outline-none"
           />
+          <datalist id="known-colleges">
+            {collegeSuggestions.map((college) => (
+              <option key={college} value={college} />
+            ))}
+          </datalist>
+          {collegeSuggestions.length > 0 && (
+            <span className="text-[11px] text-text-secondary">
+              Existing colleges: {collegeSuggestions.slice(0, 3).join(' · ')}
+              {collegeSuggestions.length > 3 ? ' · …' : ''}
+            </span>
+          )}
         </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-text-secondary">
+            Department Name
+          </span>
+          <input
+            type="text"
+            maxLength={120}
+            value={departmentNameInput}
+            onChange={(e) => {
+              setDepartmentNameInput(e.target.value);
+              setDuplicateDepartmentAlert(false);
+            }}
+            placeholder="e.g., Department of Data Science"
+            className={`min-h-11 px-3 rounded-[10px] bg-white/[0.07] border text-[14px] text-on-surface focus:outline-none ${
+              isDuplicateDepartmentInput
+                ? 'border-warning focus:border-warning'
+                : 'border-white/[0.09] focus:border-[#0A84FF]'
+            }`}
+          />
+          {isDuplicateDepartmentInput && (
+            <span className="flex items-start gap-1.5 text-[11.5px] text-warning">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              Same college and department is already registered. This team will
+              be saved as <strong>Review Needed</strong> until an admin accepts it.
+            </span>
+          )}
+        </label>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-text-secondary">
+            Application Type
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {(['online', 'on_spot'] as const).map((type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setApplicationTypeInput(type)}
+                className={`min-h-10 rounded-[9px] border text-[12.5px] font-semibold transition-colors ${
+                  applicationTypeInput === type
+                    ? type === 'on_spot'
+                      ? 'border-[#FF9F0A]/60 bg-[#FF9F0A]/15 text-[#FF9F0A]'
+                      : 'border-[#0A84FF]/60 bg-[#0A84FF]/15 text-[#64D2FF]'
+                    : 'border-white/[0.10] bg-white/[0.04] text-text-secondary hover:text-white'
+                }`}
+              >
+                {type === 'on_spot' ? 'On-Spot' : 'Online Apply'}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">

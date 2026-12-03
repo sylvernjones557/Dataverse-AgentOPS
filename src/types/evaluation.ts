@@ -7,6 +7,7 @@ export type ViewId =
   | 'shortlisting'
   | 'agentxec'
   | 'final-results'
+  | 'all-teams'
   | 'settings';
 
 export type RoundPhase = 'round1' | 'round2';
@@ -14,6 +15,8 @@ export type RoundLifecycleStatus = 'not_started' | 'in_progress' | 'completed';
 export type PartitionMode = 'enabled' | 'disabled';
 export type Round2ScoringMode = 'normal_two_judge' | 'single_judge_exception';
 export type RegistrationStatus = 'Registered' | 'Checked In' | 'Withdrawn';
+export type ApplicationType = 'on_spot' | 'online';
+export type TeamReviewStatus = 'approved' | 'pending' | 'rejected';
 export type EvaluationRecordStatus = 'Draft' | 'Submitted';
 export type RecommendationOption = 'Shortlist' | 'Hold' | 'Do Not Shortlist' | '';
 
@@ -117,6 +120,10 @@ export interface Team {
   id: string; // e.g., AG-01
   name: string;
   collegeName?: string;
+  departmentName?: string;
+  collegeDepartmentKey?: string;
+  applicationType?: ApplicationType;
+  reviewStatus?: TeamReviewStatus;
   members: string[]; // 1 to 3 student names
   registrationStatus: RegistrationStatus;
   problemCode: string; // e.g., AP-01 or ''
@@ -202,7 +209,15 @@ export type AuditActionType =
   | 'save_evaluation_draft'
   | 'submit_evaluation'
   | 'reopen_evaluation'
-  | 'sign_in';
+  | 'sign_in'
+  | 'sign_out'
+  | 'manage_team'
+  | 'manage_problem'
+  | 'manage_judge'
+  | 'assign_problem'
+  | 'update_event_config'
+  | 'shortlist_change'
+  | 'review_registration';
 
 export interface AuditLogEntry {
   id: string;

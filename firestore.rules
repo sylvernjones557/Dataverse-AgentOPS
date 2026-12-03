@@ -144,12 +144,17 @@ service cloud.firestore {
           'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'collegeName', 'members', 'registrationStatus', 'problemCode',
+          'id', 'name', 'collegeName', 'departmentName', 'collegeDepartmentKey',
+          'applicationType', 'reviewStatus', 'members', 'registrationStatus', 'problemCode',
           'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id.size() >= 4 && data.id.size() <= 24 && data.id.matches('^AG-[0-9]{2,4}$')
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() >= 1 && data.collegeName.size() <= 160))
+        && (!('departmentName' in data) || (data.departmentName is string && data.departmentName.size() <= 120))
+        && (!('collegeDepartmentKey' in data) || (data.collegeDepartmentKey is string && data.collegeDepartmentKey.size() <= 320))
+        && (!('applicationType' in data) || data.applicationType in ['on_spot', 'online'])
+        && (!('reviewStatus' in data) || data.reviewStatus in ['approved', 'pending', 'rejected'])
         && data.members is list && data.members.size() >= 1 && data.members.size() <= 3 && data.members[0] is string
         && data.registrationStatus in ['Registered', 'Checked In', 'Withdrawn']
         && data.problemCode is string && data.problemCode.size() <= 24
@@ -296,6 +301,13 @@ service cloud.firestore {
         );
     }
 
+    function isJudgeAuditAction(action) {
+      return action in [
+        'save_evaluation_draft', 'submit_evaluation', 'reopen_evaluation',
+        'sign_in', 'sign_out'
+      ];
+    }
+
     function isValidAuditLog(data) {
       return data.keys().hasAll(['id', 'action', 'actorEmail', 'reason', 'details', 'createdAt'])
         && data.keys().hasOnly(['id', 'action', 'actorEmail', 'reason', 'details', 'createdAt'])
@@ -304,7 +316,8 @@ service cloud.firestore {
           'start_round1', 'stop_reset_round1', 'complete_round1', 'override_complete_round1',
           'reopen_round1', 'start_round2', 'stop_reset_round2', 'complete_round2',
           'reopen_round2', 'set_round2_mode', 'publish_final_results', 'confirm_shortlist',
-          'save_evaluation_draft', 'submit_evaluation', 'reopen_evaluation', 'sign_in'
+          'save_evaluation_draft', 'submit_evaluation', 'reopen_evaluation', 'sign_in', 'sign_out',
+          'manage_team', 'manage_problem', 'manage_judge', 'assign_problem', 'update_event_config', 'shortlist_change', 'review_registration'
         ]
         && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 800
@@ -362,7 +375,12 @@ service cloud.firestore {
     match /teams/{teamId} {
       allow get: if isValidId(teamId) && (isAdmin() || (resource != null && isJudgeUser() && userEmail() in existing().assignedJudgeEmails));
       allow list: if isAdmin() || (isJudgeUser() && userEmail() in resource.data.assignedJudgeEmails);
-      allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming()) && 'collegeName' in incoming() && incoming().id == teamId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming())
+        && 'collegeName' in incoming() && 'departmentName' in incoming()
+        && 'collegeDepartmentKey' in incoming() && 'applicationType' in incoming()
+        && 'reviewStatus' in incoming()
+        && incoming().id == teamId
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(teamId) && isAdmin() && isValidTeam(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(teamId) && isAdmin();
     }
@@ -429,7 +447,12 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidId(logId) && (isAdmin() || isJudgeUser()) && isValidAuditLog(incoming()) && incoming().id == logId && incoming().actorEmail == userEmail() && incoming().createdAt == request.time;
+      allow create: if isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorEmail == userEmail()
+        && incoming().createdAt == request.time
+        && (isAdmin() || (isJudgeUser() && isJudgeAuditAction(incoming().action)));
       allow update, delete: if false;
     }
   }
