@@ -1,11 +1,14 @@
 import { isTeamEligible } from '../utils/teamEligibility';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Lock,
   Minus,
   Plus,
+  Radio,
   Unlock,
 } from 'lucide-react';
 import { AppleModal } from '../components/AppleModal';
@@ -20,7 +23,9 @@ import {
   clampScore,
   compareTeamIds,
   formatScore,
+  getJudgeDisplayShortName,
   getTeamRound1Summary,
+  isPresenceLive,
   sumRound1,
 } from '../utils/scoring';
 
@@ -36,18 +41,26 @@ export function Round1EvaluationView() {
     matchedJudge,
     teams,
     eventState,
+    judges,
     activeJudges,
-    partitions,
+    judgePresence,
     evaluations,
     problemStatements,
     selectedTeamId,
     navigate,
+    setActiveEvaluationPresence,
     saveRound1Draft,
     submitRound1Evaluation,
     reopenOwnRound1Evaluation,
   } = useEvaluation();
 
   const isAdmin = activeWorkspaceRole === 'admin';
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const sortedTeams = useMemo(
     () =>
       teams
@@ -91,6 +104,62 @@ export function Round1EvaluationView() {
     setModalOpen(false);
   }, [team?.id, ownEval?.id, ownEval?.status, ownEval?.scores, ownEval?.remarks, ownEval?.recommendation]);
 
+  // Live Judge presence heartbeat for Round 1 collision detection
+  useEffect(() => {
+    if (
+      isAdmin ||
+      !matchedJudge ||
+      !team ||
+      eventState.round1Status !== 'in_progress'
+    ) {
+      return;
+    }
+    void setActiveEvaluationPresence(team.id, 'round1');
+    const heartbeat = window.setInterval(() => {
+      void setActiveEvaluationPresence(team.id, 'round1');
+    }, 30_000);
+    return () => {
+      window.clearInterval(heartbeat);
+      void setActiveEvaluationPresence(null, '');
+    };
+  }, [
+    isAdmin,
+    matchedJudge,
+    team?.id,
+    eventState.round1Status,
+    setActiveEvaluationPresence,
+  ]);
+
+  if (!isAdmin && eventState.round1Status !== 'in_progress') {
+    const isCompleted = eventState.round1Status === 'completed';
+    return (
+      <main className="flex-1 px-4 sm:px-6 lg:px-8 py-8 max-w-4xl w-full flex flex-col gap-4">
+        <section className="apple-card rounded-[20px] p-8 text-center flex flex-col items-center gap-3">
+          <div className="w-11 h-11 rounded-[12px] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center">
+            <Lock className="w-5 h-5 text-warning" />
+          </div>
+          <h1 className="text-[20px] font-semibold text-on-surface">
+            {isCompleted
+              ? 'Round 1 Completed — Admin Shortlisting in Progress'
+              : 'Round 1 Has Not Started Yet'}
+          </h1>
+          <p className="text-[14px] text-text-secondary max-w-md">
+            {isCompleted
+              ? 'Round 1 has been locked by the Admin. Teams are no longer visible in the Judge portal while Admin reviews scores and finalizes the Round 2 shortlist.'
+              : 'Teams and evaluation rubrics will unlock automatically once the Event Admin starts Round 1.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('overview')}
+            className="apple-btn-primary mt-2 min-h-10 px-4 rounded-[11px] text-[13.5px] font-semibold"
+          >
+            Back to Overview
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   if (!team) {
     return (
       <main className="flex-1 px-4 sm:px-6 lg:px-8 py-8 max-w-4xl w-full flex flex-col gap-4">
@@ -99,33 +168,53 @@ export function Round1EvaluationView() {
             No Teams Available
           </h1>
           <p className="text-[14px] text-text-secondary mt-1">
-            Teams will appear here once registered and assigned.
+            Teams will appear here once registered and approved.
           </p>
         </section>
       </main>
     );
   }
 
-  const partition = partitions.find((p) => p.id === team.partitionId);
-  const partitionJudge = activeJudges.find((j) => j.id === partition?.judgeId);
   const prevTeam = teamIndex > 0 ? sortedTeams[teamIndex - 1] : null;
   const nextTeam =
     teamIndex >= 0 && teamIndex < sortedTeams.length - 1
       ? sortedTeams[teamIndex + 1]
       : null;
 
-  const r1Summary = getTeamRound1Summary(
-    team,
-    eventState,
-    activeJudges,
-    partitions,
-    evaluations
-  );
+  const r1Summary = getTeamRound1Summary(team, activeJudges, evaluations);
 
-  // Admin read-only multi-judge inspector
+  const activeJudgeIds = new Set(activeJudges.map((j) => j.id));
+
+  const livePresencesForTeam = judgePresence
+    .filter(
+      (p) =>
+        activeJudgeIds.has(p.judgeId) &&
+        p.round === 'round1' &&
+        p.activeTeamId === team.id &&
+        isPresenceLive(p, nowMs)
+    )
+    .map((p) => ({
+      judgeId: p.judgeId,
+      shortName: getJudgeDisplayShortName(p.judgeId, judges, p.shortName),
+    }));
+
+  // Admin read-only multi-judge inspector (shows only judges who evaluated + Final Averaged Score)
   if (isAdmin) {
+    const evaluatedJudgeIds = new Set(r1Summary.judgeRecords.map((r) => r.judgeId));
+    const unevaluatedJudges = activeJudges.filter(
+      (j) => !evaluatedJudgeIds.has(j.id)
+    );
+    const isCollision = livePresencesForTeam.length >= 2;
+
+    const cardColsClass =
+      r1Summary.judgeRecords.length >= 3
+        ? 'grid-cols-1 lg:grid-cols-3'
+        : r1Summary.judgeRecords.length === 2
+        ? 'grid-cols-1 lg:grid-cols-2'
+        : 'grid-cols-1 max-w-2xl';
+
     return (
-      <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-9 max-w-5xl w-full flex flex-col gap-5">
+      <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-9 max-w-6xl w-full flex flex-col gap-5">
         <section
           className="apple-card rounded-[20px] p-5 lg:p-6 flex flex-col gap-3"
           style={{
@@ -152,6 +241,7 @@ export function Round1EvaluationView() {
               {team.collegeName && (
                 <p className="text-[13.5px] font-medium text-[#98989D] mt-0.5">
                   {team.collegeName}
+                  {team.departmentName ? ` · ${team.departmentName}` : ''}
                 </p>
               )}
               <p className="text-[14px] text-text-secondary mt-1">
@@ -168,12 +258,14 @@ export function Round1EvaluationView() {
             <div className="flex flex-col sm:items-end gap-2.5">
               <div className="sm:text-right">
                 <p className="text-[12px] font-medium text-text-secondary">
-                  {eventState.partitionMode === 'enabled'
-                    ? `${partition?.name ?? 'Partition 1'} · ${partitionJudge?.name ?? 'Unassigned'}`
-                    : 'Unified Mode · All Active Judges'}
+                  {r1Summary.submittedRecords.length > 0
+                    ? `Averaged across ${r1Summary.submittedRecords.length} ${
+                        r1Summary.submittedRecords.length === 1 ? 'Judge' : 'Judges'
+                      }`
+                    : 'Open Multi-Judge Evaluation'}
                 </p>
                 <p className="text-[18px] font-semibold text-on-surface tabular-nums mt-0.5">
-                  Official R1:{' '}
+                  Final R1 Avg:{' '}
                   {r1Summary.officialScore === null
                     ? 'Pending'
                     : `${formatScore(r1Summary.officialScore)} / 50`}
@@ -204,79 +296,196 @@ export function Round1EvaluationView() {
           </div>
         </section>
 
-        {/* Judge-wise Independent Evaluations Comparison */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {r1Summary.expectedJudgeIds.map((jid) => {
-            const judgeObj = activeJudges.find((j) => j.id === jid);
-            const rec = r1Summary.judgeRecords.find((r) => r.judgeId === jid);
-            const s = (rec?.scores as Round1Scores | undefined) ?? EMPTY_R1_SCORES;
+        {/* Live Judge Activity / Collision Banner */}
+        {livePresencesForTeam.length > 0 && (
+          <section
+            className={`apple-card rounded-[16px] p-4 border flex items-center gap-3 text-[13.5px] ${
+              isCollision
+                ? 'border-warning/40 bg-warning/10 text-warning'
+                : 'border-[#64D2FF]/35 bg-[#64D2FF]/10 text-[#64D2FF]'
+            }`}
+          >
+            <Radio className="w-4 h-4 shrink-0 animate-pulse" />
+            <span>
+              {isCollision ? (
+                <>
+                  <strong>Live Judge Collision Detected:</strong>{' '}
+                  {livePresencesForTeam.map((l) => l.shortName).join(' & ')} are
+                  currently evaluating {team.id} simultaneously.
+                </>
+              ) : (
+                <>
+                  <strong>Live Activity:</strong>{' '}
+                  {livePresencesForTeam[0].shortName} is currently evaluating{' '}
+                  {team.id} right now.
+                </>
+              )}
+            </span>
+          </section>
+        )}
 
-            return (
-              <article
-                key={jid}
-                className="apple-card rounded-[20px] p-5 lg:p-6 flex flex-col gap-4"
-              >
-                <header className="flex items-start justify-between pb-3 border-b border-white/[0.08]">
-                  <div>
-                    <p className="text-[12px] font-medium text-[#0A84FF]">
-                      Independent Judge Score
-                    </p>
-                    <h2 className="text-[18px] font-semibold text-on-surface">
-                      {judgeObj?.name ?? jid.toUpperCase()}
-                    </h2>
-                  </div>
-                  <div className="text-right">
-                    <span
-                      className={`inline-flex text-[12px] font-semibold ${
-                        rec?.status === 'Submitted'
-                          ? 'text-success'
-                          : rec?.status === 'Draft'
-                          ? 'text-[#64D2FF]'
-                          : 'text-warning'
-                      }`}
-                    >
-                      {rec?.status ?? 'Pending'}
-                    </span>
-                    <p className="text-[22px] font-semibold text-on-surface tabular-nums mt-1">
-                      {rec ? `${formatScore(rec.total)} / 50` : '— / 50'}
-                    </p>
-                  </div>
-                </header>
+        {/* Evaluated Judges Detailed Breakdown (only judges who evaluated this team) */}
+        {r1Summary.judgeRecords.length === 0 ? (
+          <section className="apple-card rounded-[20px] p-8 text-center flex flex-col items-center gap-2">
+            <p className="text-[17px] font-semibold text-on-surface">
+              No Judge Evaluations Recorded Yet
+            </p>
+            <p className="text-[13.5px] text-text-secondary max-w-md">
+              Once any judge saves or submits marks for {team.id}, their detailed
+              criterion breakdown and averaged Round 1 score will appear here.
+            </p>
+          </section>
+        ) : (
+          <section className={`grid ${cardColsClass} gap-5`}>
+            {r1Summary.judgeRecords.map((rec) => {
+              const judgeObj = judges.find((j) => j.id === rec.judgeId);
+              const s = (rec.scores as Round1Scores | undefined) ?? EMPTY_R1_SCORES;
+              const displayName =
+                judgeObj?.name ??
+                getJudgeDisplayShortName(rec.judgeId, judges, rec.judgeShortName);
 
-                <div className="divide-y divide-white/[0.07]">
-                  {ROUND_1_CRITERIA.map((c) => (
-                    <div
-                      key={c.key}
-                      className="py-2.5 flex items-center justify-between text-[13.5px]"
-                    >
-                      <span className="text-text-secondary">{c.label}</span>
-                      <span className="font-semibold text-on-surface tabular-nums">
-                        {rec ? formatScore(s[c.key as keyof Round1Scores]) : '—'}{' '}
-                        <span className="text-text-secondary font-normal">
-                          / {c.max}
-                        </span>
-                      </span>
+              return (
+                <article
+                  key={rec.judgeId}
+                  className="apple-card rounded-[20px] p-5 lg:p-6 flex flex-col gap-4"
+                >
+                  <header className="flex items-start justify-between pb-3 border-b border-white/[0.08]">
+                    <div>
+                      <p className="text-[12px] font-medium text-[#0A84FF]">
+                        Independent Judge Score
+                      </p>
+                      <h2 className="text-[18px] font-semibold text-on-surface">
+                        {displayName}
+                      </h2>
                     </div>
+                    <div className="text-right">
+                      <span
+                        className={`inline-flex text-[12px] font-semibold ${
+                          rec.status === 'Submitted'
+                            ? 'text-success'
+                            : 'text-[#64D2FF]'
+                        }`}
+                      >
+                        {rec.status}
+                      </span>
+                      <p className="text-[22px] font-semibold text-on-surface tabular-nums mt-1">
+                        {formatScore(rec.total)} / 50
+                      </p>
+                    </div>
+                  </header>
+
+                  <div className="divide-y divide-white/[0.07]">
+                    {ROUND_1_CRITERIA.map((c) => (
+                      <div
+                        key={c.key}
+                        className="py-2.5 flex items-center justify-between text-[13.5px]"
+                      >
+                        <span className="text-text-secondary">{c.label}</span>
+                        <span className="font-semibold text-on-surface tabular-nums">
+                          {formatScore(s[c.key as keyof Round1Scores])}{' '}
+                          <span className="text-text-secondary font-normal">
+                            / {c.max}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-2 border-t border-white/[0.08] flex flex-col gap-1.5 text-[13px]">
+                    <p className="text-text-secondary">
+                      Recommendation:{' '}
+                      <span className="text-on-surface font-medium">
+                        {rec.recommendation || 'None'}
+                      </span>
+                    </p>
+                    <p className="text-text-secondary">
+                      Remarks:{' '}
+                      <span className="text-on-surface">
+                        {rec.remarks || 'No remarks recorded.'}
+                      </span>
+                    </p>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+
+        {/* Final Averaged Team Score Summary Card at bottom */}
+        <section
+          className="apple-card rounded-[20px] p-5 lg:p-6 flex flex-wrap items-center justify-between gap-4 border-[#0A84FF]/25"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 100% 0%, rgba(10, 132, 255, 0.14), transparent 55%)',
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <p className="text-[12px] font-semibold uppercase tracking-wider text-[#64D2FF]">
+              Final Averaged Round 1 Score · {team.id}
+            </p>
+            {r1Summary.submittedRecords.length > 0 ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                  {r1Summary.submittedRecords.map((rec) => (
+                    <span
+                      key={rec.judgeId}
+                      className="text-[12px] font-medium px-2.5 py-1 rounded-[8px] bg-white/[0.06] border border-white/[0.09] text-on-surface tabular-nums"
+                    >
+                      {getJudgeDisplayShortName(
+                        rec.judgeId,
+                        judges,
+                        rec.judgeShortName
+                      )}
+                      : {formatScore(rec.total)} / 50
+                    </span>
                   ))}
                 </div>
+                <p className="text-[12.5px] text-text-secondary">
+                  Average of {r1Summary.submittedRecords.length} submitted judge{' '}
+                  {r1Summary.submittedRecords.length === 1
+                    ? 'evaluation'
+                    : 'evaluations'}
+                  {r1Summary.submittedRecords.length > 1
+                    ? ` ((${r1Summary.submittedRecords
+                        .map((r) => formatScore(r.total))
+                        .join(' + ')}) / ${r1Summary.submittedRecords.length})`
+                    : ''}
+                  .
+                  {unevaluatedJudges.length > 0
+                    ? ` Not evaluated by: ${unevaluatedJudges
+                        .map((j) => j.shortName)
+                        .join(', ')}.`
+                    : ''}
+                </p>
+              </>
+            ) : (
+              <p className="text-[13px] text-text-secondary">
+                Awaiting at least 1 submitted judge evaluation to finalize the
+                averaged score.
+                {unevaluatedJudges.length > 0
+                  ? ` Active judges not yet submitted: ${unevaluatedJudges
+                      .map((j) => j.shortName)
+                      .join(', ')}.`
+                  : ''}
+              </p>
+            )}
+          </div>
 
-                <div className="pt-2 border-t border-white/[0.08] flex flex-col gap-1.5 text-[13px]">
-                  <p className="text-text-secondary">
-                    Recommendation:{' '}
-                    <span className="text-on-surface font-medium">
-                      {rec?.recommendation || 'None'}
-                    </span>
-                  </p>
-                  <p className="text-text-secondary">
-                    Remarks:{' '}
-                    <span className="text-on-surface">
-                      {rec?.remarks || 'No remarks recorded.'}
-                    </span>
-                  </p>
-                </div>
-              </article>
-            );
-          })}
+          <div className="text-right">
+            <p className="text-[11.5px] font-medium text-text-secondary">
+              Official Averaged Score
+            </p>
+            <p className="text-[32px] lg:text-[36px] leading-tight font-semibold text-on-surface tabular-nums">
+              {r1Summary.officialScore === null
+                ? 'Pending'
+                : formatScore(r1Summary.officialScore)}{' '}
+              {r1Summary.officialScore !== null && (
+                <span className="text-[16px] text-text-secondary font-normal">
+                  / 50
+                </span>
+              )}
+            </p>
+          </div>
         </section>
       </main>
     );
@@ -287,6 +496,12 @@ export function Round1EvaluationView() {
   const roundOpen = eventState.round1Status === 'in_progress';
   const isSubmitted = ownEval?.status === 'Submitted';
   const isLocked = !roundOpen || isSubmitted;
+  const otherLivePresences = livePresencesForTeam.filter(
+    (l) => l.judgeId !== matchedJudge?.id
+  );
+  const peerRecords = r1Summary.judgeRecords.filter(
+    (r) => r.judgeId !== matchedJudge?.id
+  );
 
   const handleScoreChange = (key: keyof Round1Scores, raw: string, max: number) => {
     const parsed = raw === '' ? 0 : parseFloat(raw);
@@ -351,6 +566,7 @@ export function Round1EvaluationView() {
               {team.collegeName && (
                 <p className="text-[13.5px] font-medium text-[#98989D] mt-0.5">
                   {team.collegeName}
+                  {team.departmentName ? ` · ${team.departmentName}` : ''}
                 </p>
               )}
               <p className="text-[14px] text-text-secondary mt-1">
@@ -367,9 +583,7 @@ export function Round1EvaluationView() {
             <div className="flex flex-col sm:items-end gap-2.5">
               <div className="sm:text-right">
                 <p className="text-[12px] font-medium text-text-secondary">
-                  {eventState.partitionMode === 'enabled'
-                    ? partition?.name ?? 'Partition 1'
-                    : 'Unified Mode'}
+                  Open Multi-Judge Pool
                 </p>
                 <p className="text-[14px] text-on-surface mt-0.5">
                   Evaluator: {matchedJudge?.name}
@@ -399,6 +613,62 @@ export function Round1EvaluationView() {
             </div>
           </div>
         </section>
+
+        {/* Live Judge Collision Banner */}
+        {otherLivePresences.length > 0 && (
+          <section className="apple-card rounded-[16px] p-4 border border-warning/40 bg-warning/10 flex items-start gap-3 text-[13.5px] text-warning">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-0.5">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                Live Judge Collision Notice
+              </p>
+              <p className="text-[13px] text-on-surface/90">
+                {otherLivePresences.map((p) => p.shortName).join(' & ')}{' '}
+                {otherLivePresences.length === 1 ? 'is' : 'are'} currently
+                evaluating {team.id} right now. You can still submit your own
+                independent evaluation below — scores are averaged automatically.
+              </p>
+            </div>
+          </section>
+        )}
+
+        {/* Already Evaluated by Peer Judges Banner */}
+        {peerRecords.length > 0 && (
+          <section className="apple-card rounded-[16px] p-4 border border-[#64D2FF]/30 bg-[#0A84FF]/[0.08] flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[#64D2FF]">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Already Evaluated by{' '}
+                {peerRecords
+                  .map((r) =>
+                    getJudgeDisplayShortName(r.judgeId, judges, r.judgeShortName)
+                  )
+                  .join(', ')}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {peerRecords.map((rec) => (
+                <span
+                  key={rec.judgeId}
+                  className="text-[12px] font-medium px-2.5 py-1 rounded-[8px] bg-white/[0.06] border border-white/[0.09] text-on-surface tabular-nums"
+                >
+                  {getJudgeDisplayShortName(
+                    rec.judgeId,
+                    judges,
+                    rec.judgeShortName
+                  )}{' '}
+                  · {rec.status} · {formatScore(rec.total)} / 50
+                  {rec.recommendation ? ` (${rec.recommendation})` : ''}
+                </span>
+              ))}
+            </div>
+            <p className="text-[12px] text-text-secondary">
+              You can add your own independent marks below on top of existing
+              evaluations; all submitted judge marks for this team are averaged.
+            </p>
+          </section>
+        )}
 
         {/* Evaluation Criteria */}
         <section className="apple-card rounded-[20px] p-5 lg:p-6 flex flex-col gap-4">
@@ -682,7 +952,7 @@ export function Round1EvaluationView() {
           <span className="text-on-surface font-semibold">
             {team.id} — {team.name}
           </span>
-          . Your evaluation is stored privately for Admin shortlisting review.
+          . Your evaluation is saved independently and averaged with any other judges for Admin shortlisting review.
         </p>
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
@@ -707,6 +977,7 @@ export function Round1EvaluationView() {
                   remarks
                 );
                 setModalOpen(false);
+                navigate('overview');
               } finally {
                 setSaving(false);
               }

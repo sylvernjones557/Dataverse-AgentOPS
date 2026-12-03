@@ -1,8 +1,11 @@
 import {
   EvaluationRecord,
+  EventPublicConfig,
   EventState,
+  JUDGE_IDS,
   Judge,
-  Partition,
+  JudgeId,
+  JudgePresence,
   Round1Scores,
   Round2Scores,
   Round2ScoringMode,
@@ -66,71 +69,108 @@ export function getTeamInitials(name: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
+export function getJudgeDisplayShortName(
+  judgeId: JudgeId,
+  judges: Judge[],
+  fallbackShortName?: string
+): string {
+  const found = judges.find((j) => j.id === judgeId);
+  if (found?.shortName) return found.shortName;
+  if (fallbackShortName) return fallbackShortName;
+  const seatNum = judgeId.replace('j', '');
+  return `Judge ${seatNum}`;
+}
+
+function toEpochMs(ts: unknown): number | null {
+  if (!ts) return null;
+  if (typeof ts === 'number') return ts;
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof ts === 'object' && ts !== null) {
+    const maybe = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof maybe.toMillis === 'function') return maybe.toMillis();
+    if (typeof maybe.seconds === 'number') return maybe.seconds * 1000;
+  }
+  return null;
+}
+
+const PRESENCE_TTL_MS = 180_000;
+export const ADMIN_SESSION_TTL_MS = 120_000;
+
+export function isAdminCurrentlyOnline(
+  publicConfig: Pick<EventPublicConfig, 'adminSessionActive' | 'adminLastHeartbeatAtIso'>,
+  nowMs: number = Date.now()
+): boolean {
+  if (publicConfig.adminSessionActive !== true) return false;
+  const iso = publicConfig.adminLastHeartbeatAtIso?.trim();
+  if (!iso) return false;
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return false;
+  return nowMs - parsed <= ADMIN_SESSION_TTL_MS;
+}
+
+export function isPresenceLive(
+  presence: JudgePresence,
+  nowMs: number = Date.now()
+): boolean {
+  if (!presence.active || !presence.activeTeamId) return false;
+  const updatedMs = toEpochMs(presence.updatedAt);
+  // Pending serverTimestamp resolves locally as null briefly on creation; treat as live
+  if (updatedMs === null) return true;
+  return nowMs - updatedMs <= PRESENCE_TTL_MS;
+}
+
 export interface TeamRound1Summary {
-  expectedJudgeIds: ('j1' | 'j2')[];
-  judgeRecords: EvaluationRecord[];
+  expectedJudgeIds: JudgeId[];
+  judgeRecords: EvaluationRecord[]; // All Round 1 records created for this team (1, 2, or 3)
   submittedRecords: EvaluationRecord[];
   draftRecords: EvaluationRecord[];
-  officialScore: number | null; // null if not calculable yet (never treats missing as 0)
-  isComplete: boolean;
-  statusLabel: 'Evaluated' | 'Partial' | 'Draft' | 'Pending';
+  officialScore: number | null; // Average of submitted evaluations (1, 2, or 3 judges)
+  isComplete: boolean; // True when at least 1 judge has submitted in open random Round 1
+  statusLabel: 'Evaluated' | 'Draft' | 'Pending';
 }
 
 export function getExpectedRound1JudgeIds(
   team: Team,
-  eventState: EventState,
-  activeJudges: Judge[],
-  partitions: Partition[]
-): ('j1' | 'j2')[] {
+  activeJudges: Judge[]
+): JudgeId[] {
   if (!isTeamEligible(team)) return [];
-  const activeIds = activeJudges.map((j) => j.id);
-  if (eventState.partitionMode === 'enabled') {
-    const part = partitions.find((p) => p.id === team.partitionId);
-    if (part && activeIds.includes(part.judgeId as 'j1' | 'j2')) {
-      return [part.judgeId as 'j1' | 'j2'];
-    }
-    return activeIds.length > 0 ? [activeIds[0]] : [];
-  }
-  return activeIds;
+  return activeJudges.map((j) => j.id);
 }
 
 export function getTeamRound1Summary(
   team: Team,
-  eventState: EventState,
   activeJudges: Judge[],
-  partitions: Partition[],
   evaluations: EvaluationRecord[]
 ): TeamRound1Summary {
-  const expectedJudgeIds = getExpectedRound1JudgeIds(
-    team,
-    eventState,
-    activeJudges,
-    partitions
-  );
-  const judgeRecords = evaluations.filter(
-    (e) =>
-      e.round === 'round1' &&
-      e.teamId === team.id &&
-      expectedJudgeIds.includes(e.judgeId)
-  );
+  const expectedJudgeIds = getExpectedRound1JudgeIds(team, activeJudges);
+  const activeIds = new Set(activeJudges.map((j) => j.id));
+  const judgeRecords = evaluations
+    .filter(
+      (e) =>
+        e.round === 'round1' &&
+        e.teamId === team.id &&
+        (activeIds.size === 0 || activeIds.has(e.judgeId))
+    )
+    .sort((a, b) => JUDGE_IDS.indexOf(a.judgeId) - JUDGE_IDS.indexOf(b.judgeId));
+
   const submittedRecords = judgeRecords.filter((e) => e.status === 'Submitted');
   const draftRecords = judgeRecords.filter((e) => e.status === 'Draft');
 
-  const isComplete =
-    expectedJudgeIds.length > 0 && submittedRecords.length === expectedJudgeIds.length;
+  const isComplete = submittedRecords.length >= 1;
 
   let officialScore: number | null = null;
   if (submittedRecords.length > 0) {
-    // Arithmetic average of submitted evaluations; missing evaluations are never treated as 0
     const sum = submittedRecords.reduce((acc, r) => acc + r.total, 0);
     officialScore = Math.round((sum / submittedRecords.length) * 10) / 10;
   }
 
-  let statusLabel: 'Evaluated' | 'Partial' | 'Draft' | 'Pending' = 'Pending';
+  let statusLabel: 'Evaluated' | 'Draft' | 'Pending' = 'Pending';
   if (isComplete) {
     statusLabel = 'Evaluated';
-  } else if (submittedRecords.length > 0) {
-    statusLabel = 'Partial';
   } else if (draftRecords.length > 0) {
     statusLabel = 'Draft';
   }
@@ -147,11 +187,11 @@ export function getTeamRound1Summary(
 }
 
 export interface TeamRound2Summary {
-  expectedJudgeIds: ('j1' | 'j2')[];
+  expectedJudgeIds: JudgeId[];
   judgeRecords: EvaluationRecord[];
   submittedRecords: EvaluationRecord[];
   draftRecords: EvaluationRecord[];
-  officialScore: number | null; // null until required evaluations submitted
+  officialScore: number | null;
   isComplete: boolean;
   scoringModeUsed: Round2ScoringMode;
   statusLabel: 'Evaluated' | 'Partial' | 'Draft' | 'Pending';
@@ -160,10 +200,10 @@ export interface TeamRound2Summary {
 export function getExpectedRound2JudgeIds(
   eventState: EventState,
   activeJudges: Judge[]
-): ('j1' | 'j2')[] {
+): JudgeId[] {
   const activeIds = activeJudges.map((j) => j.id);
   if (eventState.round2ScoringMode === 'single_judge_exception') {
-    const excId = eventState.round2ExceptionJudgeId as 'j1' | 'j2';
+    const excId = eventState.round2ExceptionJudgeId as JudgeId;
     if (excId && activeIds.includes(excId)) {
       return [excId];
     }
@@ -179,36 +219,36 @@ export function getTeamRound2Summary(
   evaluations: EvaluationRecord[]
 ): TeamRound2Summary {
   const expectedJudgeIds = getExpectedRound2JudgeIds(eventState, activeJudges);
-  const judgeRecords = evaluations.filter(
-    (e) =>
-      e.round === 'round2' &&
-      e.teamId === team.id &&
-      expectedJudgeIds.includes(e.judgeId)
-  );
+  const activeIds = new Set(activeJudges.map((j) => j.id));
+  const judgeRecords = evaluations
+    .filter(
+      (e) =>
+        e.round === 'round2' &&
+        e.teamId === team.id &&
+        (activeIds.size === 0 || activeIds.has(e.judgeId)) &&
+        (eventState.round2ScoringMode !== 'single_judge_exception' ||
+          expectedJudgeIds.includes(e.judgeId))
+    )
+    .sort((a, b) => JUDGE_IDS.indexOf(a.judgeId) - JUDGE_IDS.indexOf(b.judgeId));
+
   const submittedRecords = judgeRecords.filter((e) => e.status === 'Submitted');
   const draftRecords = judgeRecords.filter((e) => e.status === 'Draft');
 
-  const isComplete =
-    expectedJudgeIds.length > 0 && submittedRecords.length === expectedJudgeIds.length;
+  const isComplete = submittedRecords.length >= 1;
 
   let officialScore: number | null = null;
   if (eventState.round2ScoringMode === 'single_judge_exception') {
     if (submittedRecords.length >= 1) {
       officialScore = Math.round(submittedRecords[0].total * 10) / 10;
     }
-  } else {
-    // Normal mode: require all expected active judge submissions (both judges in 2-judge setup)
-    if (isComplete) {
-      const sum = submittedRecords.reduce((acc, r) => acc + r.total, 0);
-      officialScore = Math.round((sum / submittedRecords.length) * 10) / 10;
-    }
+  } else if (submittedRecords.length > 0) {
+    const sum = submittedRecords.reduce((acc, r) => acc + r.total, 0);
+    officialScore = Math.round((sum / submittedRecords.length) * 10) / 10;
   }
 
   let statusLabel: 'Evaluated' | 'Partial' | 'Draft' | 'Pending' = 'Pending';
   if (isComplete) {
     statusLabel = 'Evaluated';
-  } else if (submittedRecords.length > 0) {
-    statusLabel = 'Partial';
   } else if (draftRecords.length > 0) {
     statusLabel = 'Draft';
   }
@@ -228,7 +268,7 @@ export function getTeamRound2Summary(
 export interface TeamFinalSummary {
   r1: TeamRound1Summary;
   r2: TeamRound2Summary;
-  combinedScore: number | null; // null if R1 or R2 official score is missing
+  combinedScore: number | null;
   displaySortScore: number;
 }
 
@@ -236,10 +276,9 @@ export function getTeamFinalSummary(
   team: Team,
   eventState: EventState,
   activeJudges: Judge[],
-  partitions: Partition[],
   evaluations: EvaluationRecord[]
 ): TeamFinalSummary {
-  const r1 = getTeamRound1Summary(team, eventState, activeJudges, partitions, evaluations);
+  const r1 = getTeamRound1Summary(team, activeJudges, evaluations);
   const r2 = getTeamRound2Summary(team, eventState, activeJudges, evaluations);
   const combinedScore =
     r1.officialScore !== null && r2.officialScore !== null
@@ -249,6 +288,75 @@ export function getTeamFinalSummary(
     (r1.officialScore ?? 0) + (r2.officialScore ?? 0);
 
   return { r1, r2, combinedScore, displaySortScore };
+}
+
+export interface RankedFinalistRow {
+  team: Team;
+  summary: TeamFinalSummary;
+  rank: number;
+  isManuallyOrdered: boolean;
+}
+
+export function sortFinalistsWithManualOrder(
+  teams: Team[],
+  eventState: EventState,
+  activeJudges: Judge[],
+  evaluations: EvaluationRecord[],
+  overrideOrderIds?: string[]
+): RankedFinalistRow[] {
+  const shortlisted = teams.filter((t) => t.shortlisted && isTeamEligible(t));
+  const manualOrder = overrideOrderIds ?? eventState.manualFinalOrder ?? [];
+  const orderMap = new Map<string, number>();
+  manualOrder.forEach((id, idx) => {
+    if (!orderMap.has(id)) orderMap.set(id, idx);
+  });
+  const hasManual = orderMap.size > 0;
+
+  const sorted = shortlisted
+    .map((team) => ({
+      team,
+      summary: getTeamFinalSummary(team, eventState, activeJudges, evaluations),
+    }))
+    .sort((a, b) => {
+      const idxA = orderMap.get(a.team.id);
+      const idxB = orderMap.get(b.team.id);
+      if (idxA !== undefined && idxB !== undefined) {
+        return idxA - idxB;
+      }
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+
+      if (a.summary.combinedScore !== null && b.summary.combinedScore === null) {
+        return -1;
+      }
+      if (a.summary.combinedScore === null && b.summary.combinedScore !== null) {
+        return 1;
+      }
+      const diff = b.summary.displaySortScore - a.summary.displaySortScore;
+      if (diff !== 0) return diff;
+      return compareTeamIds(a.team.id, b.team.id);
+    });
+
+  return sorted.map((item, idx) => ({
+    ...item,
+    rank: idx + 1,
+    isManuallyOrdered: hasManual,
+  }));
+}
+
+export function formatOrdinalRank(rank: number): string {
+  const mod100 = rank % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${rank}th`;
+  switch (rank % 10) {
+    case 1:
+      return `${rank}st`;
+    case 2:
+      return `${rank}nd`;
+    case 3:
+      return `${rank}rd`;
+    default:
+      return `${rank}th`;
+  }
 }
 
 export interface MissingEvaluationItem {
@@ -262,51 +370,36 @@ export interface CompletionValidationResult {
   valid: boolean;
   expectedCount: number;
   submittedCount: number;
+  totalJudgeSubmissions?: number;
   missing: MissingEvaluationItem[];
 }
 
 export function validateRound1Completion(
   teams: Team[],
-  eventState: EventState,
   activeJudges: Judge[],
-  partitions: Partition[],
   evaluations: EvaluationRecord[]
 ): CompletionValidationResult {
   const activeTeams = teams
     .filter(isTeamEligible)
     .sort((a, b) => compareTeamIds(a.id, b.id));
 
-  let expectedCount = 0;
+  const expectedCount = activeTeams.length;
   let submittedCount = 0;
+  let totalJudgeSubmissions = 0;
   const missing: MissingEvaluationItem[] = [];
 
   for (const team of activeTeams) {
-    const expectedIds = getExpectedRound1JudgeIds(
-      team,
-      eventState,
-      activeJudges,
-      partitions
-    );
-    expectedCount += expectedIds.length;
-    for (const jId of expectedIds) {
-      const rec = evaluations.find(
-        (e) =>
-          e.round === 'round1' &&
-          e.teamId === team.id &&
-          e.judgeId === jId &&
-          e.status === 'Submitted'
-      );
-      if (rec) {
-        submittedCount += 1;
-      } else {
-        const j = activeJudges.find((item) => item.id === jId);
-        missing.push({
-          teamId: team.id,
-          teamName: team.name,
-          judgeId: jId,
-          judgeName: j?.name ?? jId.toUpperCase(),
-        });
-      }
+    const summary = getTeamRound1Summary(team, activeJudges, evaluations);
+    totalJudgeSubmissions += summary.submittedRecords.length;
+    if (summary.submittedRecords.length >= 1) {
+      submittedCount += 1;
+    } else {
+      missing.push({
+        teamId: team.id,
+        teamName: team.name,
+        judgeId: 'any',
+        judgeName: 'At least 1 Active Judge',
+      });
     }
   }
 
@@ -314,6 +407,7 @@ export function validateRound1Completion(
     valid: activeTeams.length > 0 && missing.length === 0,
     expectedCount,
     submittedCount,
+    totalJudgeSubmissions,
     missing,
   };
 }
@@ -328,30 +422,49 @@ export function validateRound2Completion(
     .filter((t) => t.shortlisted && isTeamEligible(t))
     .sort((a, b) => compareTeamIds(a.id, b.id));
 
-  const expectedIds = getExpectedRound2JudgeIds(eventState, activeJudges);
-  let expectedCount = 0;
+  const expectedCount = shortlistedTeams.length;
   let submittedCount = 0;
+  let totalJudgeSubmissions = 0;
   const missing: MissingEvaluationItem[] = [];
 
-  for (const team of shortlistedTeams) {
-    expectedCount += expectedIds.length;
-    for (const jId of expectedIds) {
-      const rec = evaluations.find(
-        (e) =>
-          e.round === 'round2' &&
-          e.teamId === team.id &&
-          e.judgeId === jId &&
-          e.status === 'Submitted'
-      );
+  if (eventState.round2ScoringMode === 'single_judge_exception') {
+    const expectedIds = getExpectedRound2JudgeIds(eventState, activeJudges);
+    const excId = expectedIds[0];
+    const excJudge = activeJudges.find((item) => item.id === excId);
+    for (const team of shortlistedTeams) {
+      const rec = excId
+        ? evaluations.find(
+            (e) =>
+              e.round === 'round2' &&
+              e.teamId === team.id &&
+              e.judgeId === excId &&
+              e.status === 'Submitted'
+          )
+        : undefined;
       if (rec) {
         submittedCount += 1;
+        totalJudgeSubmissions += 1;
       } else {
-        const j = activeJudges.find((item) => item.id === jId);
         missing.push({
           teamId: team.id,
           teamName: team.name,
-          judgeId: jId,
-          judgeName: j?.name ?? jId.toUpperCase(),
+          judgeId: excId ?? 'any',
+          judgeName: excJudge?.name ?? (excId ? excId.toUpperCase() : 'Designated Judge'),
+        });
+      }
+    }
+  } else {
+    for (const team of shortlistedTeams) {
+      const summary = getTeamRound2Summary(team, eventState, activeJudges, evaluations);
+      totalJudgeSubmissions += summary.submittedRecords.length;
+      if (summary.submittedRecords.length >= 1) {
+        submittedCount += 1;
+      } else {
+        missing.push({
+          teamId: team.id,
+          teamName: team.name,
+          judgeId: 'any',
+          judgeName: 'At least 1 Active Judge',
         });
       }
     }
@@ -361,6 +474,7 @@ export function validateRound2Completion(
     valid: shortlistedTeams.length > 0 && missing.length === 0,
     expectedCount,
     submittedCount,
+    totalJudgeSubmissions,
     missing,
   };
 }

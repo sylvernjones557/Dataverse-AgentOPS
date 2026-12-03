@@ -3,16 +3,17 @@ export type ViewId =
   | 'teams'
   | 'evaluate-r1'
   | 'progress'
-  | 'partitions'
   | 'shortlisting'
   | 'agentxec'
   | 'final-results'
   | 'all-teams'
   | 'settings';
 
+export type JudgeId = 'j1' | 'j2' | 'j3';
+export const JUDGE_IDS: readonly JudgeId[] = ['j1', 'j2', 'j3'] as const;
+
 export type RoundPhase = 'round1' | 'round2';
 export type RoundLifecycleStatus = 'not_started' | 'in_progress' | 'completed';
-export type PartitionMode = 'enabled' | 'disabled';
 export type Round2ScoringMode = 'normal_two_judge' | 'single_judge_exception';
 export type RegistrationStatus = 'Registered' | 'Checked In' | 'Withdrawn';
 export type ApplicationType = 'on_spot' | 'online';
@@ -91,6 +92,9 @@ export interface EventPublicConfig {
   round2EndsAtIso?: string;
   activeRoundCountdownEndsAtIso?: string;
   activeCountdownLabel?: string;
+  adminSessionActive?: boolean;
+  adminLastHeartbeatAtIso?: string;
+  adminSessionId?: string;
   updatedAt?: unknown;
 }
 
@@ -98,12 +102,11 @@ export interface EventState {
   round1Status: RoundLifecycleStatus;
   round2Status: RoundLifecycleStatus;
   finalResultsPublished: boolean;
-  partitionMode: PartitionMode;
-  partitionCount: number; // 1 or 2
   shortlistConfirmed: boolean;
   round2ScoringMode: Round2ScoringMode;
-  round2ExceptionJudgeId: string; // 'j1' | 'j2' | ''
+  round2ExceptionJudgeId: string; // 'j1' | 'j2' | 'j3' | ''
   activeJudgeEmails: string[];
+  manualFinalOrder?: string[];
   updatedAt?: unknown;
 }
 
@@ -127,7 +130,6 @@ export interface Team {
   members: string[]; // 1 to 3 student names
   registrationStatus: RegistrationStatus;
   problemCode: string; // e.g., AP-01 or ''
-  partitionId: string; // 'p1' | 'p2' | ''
   shortlisted: boolean;
   assignedJudgeEmails: string[];
   createdAt?: unknown;
@@ -157,7 +159,7 @@ export interface AllocationHistoryEntry {
 }
 
 export interface Judge {
-  id: 'j1' | 'j2';
+  id: JudgeId;
   name: string;
   shortName: string;
   role: string;
@@ -169,11 +171,15 @@ export interface Judge {
   updatedAt?: unknown;
 }
 
-export interface Partition {
-  id: 'p1' | 'p2';
-  name: string;
-  judgeId: string;
+export interface JudgePresence {
+  judgeId: JudgeId;
+  judgeName: string;
+  shortName: string;
   judgeEmail: string;
+  activeTeamId: string;
+  round: RoundPhase | '';
+  active: boolean;
+  viewerEmails: string[];
   updatedAt?: unknown;
 }
 
@@ -181,8 +187,10 @@ export interface EvaluationRecord {
   id: string; // r1_AG-01_j1 or r2_AG-01_j1
   round: RoundPhase;
   teamId: string;
-  judgeId: 'j1' | 'j2';
+  judgeId: JudgeId;
   judgeEmail: string;
+  judgeShortName?: string;
+  viewerJudgeEmails?: string[];
   status: EvaluationRecordStatus;
   scores: Round1Scores | Round2Scores;
   total: number;

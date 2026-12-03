@@ -11,7 +11,6 @@ import { EvaluationProvider, useEvaluation } from './context/EvaluationContext';
 import { FinalResultsView } from './views/FinalResultsView';
 import { LandingPageView } from './views/LandingPageView';
 import { OverviewView } from './views/OverviewView';
-import { PartitionsView } from './views/PartitionsView';
 import { ProgressView } from './views/ProgressView';
 import { Round1EvaluationView } from './views/Round1EvaluationView';
 import { Round2AgentXecView } from './views/Round2AgentXecView';
@@ -57,8 +56,6 @@ function WorkspaceRouter() {
         return <Round1EvaluationView />;
       case 'progress':
         return <ProgressView />;
-      case 'partitions':
-        return isAdmin ? <PartitionsView /> : <OverviewView />;
       case 'shortlisting':
         return isAdmin ? <ShortlistingView /> : <OverviewView />;
       case 'agentxec':
@@ -81,7 +78,9 @@ function WorkspaceRouter() {
 
   const mobileBackLabel =
     activeView === 'evaluate-r1'
-      ? 'Teams'
+      ? isAdmin
+        ? 'Teams'
+        : 'Overview'
       : activeView === 'agentxec'
       ? isAdmin
         ? 'Shortlist'
@@ -90,7 +89,9 @@ function WorkspaceRouter() {
 
   const mobileBackTarget =
     activeView === 'evaluate-r1'
-      ? 'teams'
+      ? isAdmin
+        ? 'teams'
+        : 'overview'
       : activeView === 'agentxec'
       ? isAdmin
         ? 'shortlisting'

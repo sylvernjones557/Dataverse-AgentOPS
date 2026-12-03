@@ -21,16 +21,16 @@ interface LookSpec {
 }
 
 const STAGES: StageItem[] = [
-  { t: 'Phase 01 · Genesis', b: 'Prompt Nebula', c: 'Raw problem context coalesces' },
-  { t: 'Phase 02 · Ignition', b: 'Reasoning Core', c: 'Constraints ignite structured thought' },
-  { t: 'Phase 03 · Tooling', b: 'API Binding', c: 'External tools link to the core' },
-  { t: 'Round 01 · THINK-2-FLOW', b: 'Agent Blueprint', c: 'Architecture & logic take form' },
-  { t: 'Phase 05 · Memory', b: 'Context Expansion', c: 'Multi-turn state scales cleanly' },
-  { t: 'Phase 06 · Guardrails', b: 'Logic Stress Test', c: 'Edge cases pressure the workflow' },
-  { t: 'Round 02 · AGENTXEC', b: 'Live Build Sprint', c: 'Autonomous execution comes alive' },
-  { t: 'Phase 08 · Evaluation', b: 'Live Jury Flash', c: 'Real-time prompts test the agent' },
-  { t: 'Phase 09 · Mesh', b: 'Orchestration', c: 'Agents coordinate end to end' },
-  { t: 'Phase 10 · Verdict', b: 'Autonomous Core', c: 'Verified precision out of 100' },
+  { t: 'Stage 01 · Squad Check-In', b: 'Arena Opens', c: 'Teams enter the AgentOps grid' },
+  { t: 'Stage 02 · Chit Allocation', b: 'Problem Draw', c: 'Unseen domain challenge unlocked' },
+  { t: 'Stage 03 · Deep Decode', b: 'System Framing', c: 'Constraints spark architecture plans' },
+  { t: 'Round 01 · THINK-2-FLOW', b: '50 Marks', c: 'Workflow design & jury defense' },
+  { t: 'Stage 05 · Shortlist Gate', b: 'Cut-Off Review', c: 'Top squads advance to Round 2' },
+  { t: 'Stage 06 · Build Sprint', b: 'Code & Tools', c: 'APIs, memory & guardrails wire up' },
+  { t: 'Round 02 · AGENTXEC', b: '50 Marks', c: 'Live autonomous agent execution' },
+  { t: 'Stage 08 · Live Jury Test', b: 'Stress Prompts', c: 'Real-time demos under edge cases' },
+  { t: 'Stage 09 · Multi-Judge Audit', b: 'Averaged Marks', c: 'Unified scoring out of 100' },
+  { t: 'Stage 10 · Final Verdict', b: 'Podium Crowned', c: 'Top AgentOps champions published' },
 ];
 
 // One procedural shader look per stage; every stage renders on the exact same sphere.
@@ -566,15 +566,15 @@ export function ScrubOrbHero({ onStageSelect }: ScrubOrbHeroProps) {
           ref={trackRef}
           role="slider"
           tabIndex={0}
-          aria-label="Agent evolution stage timeline"
+          aria-label="Hackathon stage timeline"
           aria-valuemin={0}
           aria-valuemax={LAST}
           aria-valuenow={START}
         >
           <div className="sun-ticks" ref={ticksRef} />
           <div className="sun-ends">
-            <span ref={e0Ref}>Genesis</span>
-            <span ref={e1Ref}>Autonomous</span>
+            <span ref={e0Ref}>Check-In</span>
+            <span ref={e1Ref}>Champions</span>
           </div>
         </div>
       </div>

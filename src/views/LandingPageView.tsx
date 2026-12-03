@@ -14,11 +14,13 @@ import {
   EyeOff,
   KeyRound,
   LayoutGrid,
+  Lock,
   LogIn,
   LogOut,
   Menu,
   Rows3,
   Shield,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
@@ -186,6 +188,7 @@ export function LandingPageView() {
     firebaseUser,
     authRole,
     authLoading,
+    adminOnline,
     loginError,
     clearLoginError,
   } = useEvaluation();
@@ -575,6 +578,12 @@ export function LandingPageView() {
   const handleJudgeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setJudgeModalError(null);
+    if (!adminOnline) {
+      setJudgeModalError(
+        'Judge login is locked until an Event Admin is currently logged in on a device.'
+      );
+      return;
+    }
     if (!judgeUsername.trim() || !judgePassword) {
       setJudgeModalError('Enter both your judge username and password.');
       return;
@@ -1947,6 +1956,26 @@ export function LandingPageView() {
               Sign in with the judge username and password provided by the event administrator.
             </p>
 
+            <div
+              role="status"
+              className={`rounded-[10px] border px-3.5 py-2.5 flex items-start gap-2.5 text-[12.5px] ${
+                adminOnline
+                  ? 'bg-[#30D158]/10 border-[#30D158]/30 text-[#6EE7B7]'
+                  : 'bg-[#FF9F0A]/12 border-[#FF9F0A]/35 text-[#FFD60A]'
+              }`}
+            >
+              {adminOnline ? (
+                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#30D158]" aria-hidden="true" />
+              ) : (
+                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#FF9F0A]" aria-hidden="true" />
+              )}
+              <span>
+                {adminOnline
+                  ? 'Admin session active · Judge portal unlocked.'
+                  : 'Admin Login Required — An Event Admin must be logged in on a device before Judges can sign in.'}
+              </span>
+            </div>
+
             {judgeModalError && (
               <div
                 role="alert"
@@ -1970,7 +1999,7 @@ export function LandingPageView() {
                   autoComplete="username"
                   value={judgeUsername}
                   onChange={(e) => setJudgeUsername(e.target.value)}
-                  placeholder="judge1 or judge2"
+                  placeholder="judge1, judge2, or judge3"
                   className="min-h-11 px-3.5 rounded-[10px] bg-white/[0.07] border border-white/[0.11] font-mono text-[14px] text-white placeholder:text-[#8E8E93] focus:border-[#6366F1] focus:outline-none"
                 />
               </label>
@@ -2014,7 +2043,7 @@ export function LandingPageView() {
               </button>
               <button
                 type="submit"
-                disabled={judgeSigningIn}
+                disabled={judgeSigningIn || !adminOnline}
                 className="inline-flex items-center gap-1.5 min-h-10 px-5 rounded-[10px] bg-[#6366F1] hover:bg-[#4F46E5] text-white text-[13.5px] font-semibold disabled:opacity-50 transition-colors"
               >
                 <LogIn className="w-4 h-4" aria-hidden="true" />

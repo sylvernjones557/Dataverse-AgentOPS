@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   Info,
   LayoutDashboard,
-  LayoutGrid,
   LogOut,
   Menu,
   PanelLeft,
@@ -91,8 +90,6 @@ export function LayoutShell({
         return 'Round 1 Evaluation';
       case 'progress':
         return 'Evaluation Progress';
-      case 'partitions':
-        return 'Mode & Partitions';
       case 'shortlisting':
         return isRound2 ? 'Round 1 Results' : 'Shortlisting';
       case 'agentxec':
@@ -108,10 +105,6 @@ export function LayoutShell({
 
   const headerContext = (() => {
     switch (activeView) {
-      case 'partitions':
-        return eventState.partitionMode === 'enabled'
-          ? 'Partition Mode'
-          : 'Unified Mode';
       case 'shortlisting':
         return 'Shortlisting Review';
       case 'agentxec':
@@ -262,15 +255,6 @@ export function LayoutShell({
                   </p>
                   <button
                     type="button"
-                    onClick={() => handleNavClick('partitions')}
-                    aria-current={activeView === 'partitions' ? 'page' : undefined}
-                    className={navLinkClass(activeView === 'partitions')}
-                  >
-                    <LayoutGrid className={iconClass(activeView === 'partitions')} />
-                    <span>Mode &amp; Partitions</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => handleNavClick('shortlisting')}
                     aria-current={activeView === 'shortlisting' ? 'page' : undefined}
                     className={navLinkClass(activeView === 'shortlisting')}
@@ -365,7 +349,7 @@ export function LayoutShell({
                   type="button"
                   onClick={() => {
                     setWorkspaceRoleOverride('judge');
-                    handleNavClick('teams');
+                    handleNavClick('overview');
                   }}
                   className={`py-1 rounded-[7px] text-[11.5px] font-medium transition-colors ${
                     !isAdminView
@@ -422,11 +406,11 @@ export function LayoutShell({
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('teams')}
+                  onClick={() => navigate(isAdminView ? 'teams' : 'overview')}
                   className="inline-flex items-center gap-1 text-[13px] font-medium text-[#0A84FF] hover:opacity-80 transition-opacity whitespace-nowrap shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
-                  <span>Teams</span>
+                  <span>{isAdminView ? 'Teams' : 'Overview'}</span>
                 </button>
               </div>
               <span className="text-[13px] font-medium text-text-secondary">
@@ -657,24 +641,14 @@ export function LayoutShell({
                   <span>Progress</span>
                 </button>
                 {isAdminView && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleNavClick('partitions')}
-                      className={mobileNavLinkClass(activeView === 'partitions')}
-                    >
-                      <LayoutGrid className={iconClass(activeView === 'partitions')} />
-                      <span>Partitions</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleNavClick('shortlisting')}
-                      className={mobileNavLinkClass(activeView === 'shortlisting')}
-                    >
-                      <CheckSquare className={iconClass(activeView === 'shortlisting')} />
-                      <span>Shortlisting</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('shortlisting')}
+                    className={mobileNavLinkClass(activeView === 'shortlisting')}
+                  >
+                    <CheckSquare className={iconClass(activeView === 'shortlisting')} />
+                    <span>Shortlisting</span>
+                  </button>
                 )}
                 <button
                   type="button"
@@ -738,7 +712,7 @@ export function LayoutShell({
                       type="button"
                       onClick={() => {
                         setWorkspaceRoleOverride('judge');
-                        handleNavClick('teams');
+                        handleNavClick('overview');
                       }}
                       className={`px-3 py-1 rounded-[7px] text-[12px] font-medium ${
                         !isAdminView ? 'bg-[#3A3A3C] text-white' : 'text-text-secondary'

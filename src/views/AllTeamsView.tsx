@@ -1,124 +1,302 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpDown, Printer, Search, Trophy } from 'lucide-react';
+import {
+  ArrowUpDown,
+  ChevronDown,
+  FileSpreadsheet,
+  FileText,
+  Printer,
+  RotateCcw,
+  Search,
+  Trophy,
+} from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
-import { formatScore, getTeamFinalSummary } from '../utils/scoring';
+import {
+  compareTeamIds,
+  formatOrdinalRank,
+  formatScore,
+  getJudgeDisplayShortName,
+  getTeamFinalSummary,
+  sortFinalistsWithManualOrder,
+} from '../utils/scoring';
+import {
+  buildAllTeamsReportWorkbooks,
+  getRound1QualificationLabel,
+} from '../utils/reportExports';
 
 type SortKey =
+  | 'rank'
   | 'teamId'
   | 'name'
+  | 'departmentName'
   | 'collegeName'
   | 'problemCode'
   | 'r1'
+  | 'r1Status'
   | 'r2'
   | 'final';
+
+type RoundProgressionFilter = 'all' | 'round1_only' | 'round2_advanced';
+type QualificationFilter = 'all' | 'selected' | 'eliminated' | 'pending';
 
 export function AllTeamsView() {
   const {
     teams,
     evaluations,
     eventState,
+    judges,
     activeJudges,
-    partitions,
     navigate,
   } = useEvaluation();
 
   const [search, setSearch] = useState('');
-  const [onlyShortlisted, setOnlyShortlisted] = useState(false);
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [collegeFilter, setCollegeFilter] = useState<string>('all');
+  const [progressionFilter, setProgressionFilter] =
+    useState<RoundProgressionFilter>('all');
+  const [qualificationFilter, setQualificationFilter] =
+    useState<QualificationFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('teamId');
   const [ascending, setAscending] = useState(true);
 
+  const collegeOptions = useMemo(() => {
+    const map = new Map<string, { value: string; label: string; count: number }>();
+    for (const t of teams) {
+      const label = (t.collegeName ?? '').trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      const existing = map.get(key);
+      if (existing) existing.count += 1;
+      else map.set(key, { value: key, label, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [teams]);
+
+  const departmentOptions = useMemo(() => {
+    const map = new Map<string, { value: string; label: string; count: number }>();
+    for (const t of teams) {
+      const label = (t.departmentName ?? '').trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      const existing = map.get(key);
+      if (existing) existing.count += 1;
+      else map.set(key, { value: key, label, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [teams]);
+
+  const rankByTeamId = useMemo(() => {
+    const rankedFinalists = sortFinalistsWithManualOrder(
+      teams,
+      eventState,
+      activeJudges,
+      evaluations
+    );
+    const map = new Map<string, number>();
+    for (const r of rankedFinalists) {
+      map.set(r.team.id, r.rank);
+    }
+    return map;
+  }, [teams, eventState, activeJudges, evaluations]);
+
   const rows = useMemo(() => {
-    const ranked = teams
-      .map((team) => {
-        const summary = getTeamFinalSummary(
-          team,
-          eventState,
-          activeJudges,
-          partitions,
-          evaluations
-        );
+    return teams.map((team) => {
+      const summary = getTeamFinalSummary(
+        team,
+        eventState,
+        activeJudges,
+        evaluations
+      );
+      const r1Status = getRound1QualificationLabel(team, eventState);
+      const r1JudgeTokens = activeJudges.map((j) => {
+        const rec = summary.r1.submittedRecords.find((r) => r.judgeId === j.id);
         return {
-          team,
-          r1: summary.r1,
-          r2: summary.r2,
-          final: summary.combinedScore,
-          partition: partitions.find((p) => p.id === team.partitionId)?.name ?? '—',
-          r1JudgeScores: summary.r1.judgeRecords
-            .map((record) => `${record.judgeId.toUpperCase()}: ${formatScore(record.total)}`)
-            .join(' · ') || '—',
-          r2JudgeScores: summary.r2.judgeRecords
-            .map((record) => `${record.judgeId.toUpperCase()}: ${formatScore(record.total)}`)
-            .join(' · ') || '—',
+          judgeId: j.id,
+          label: getJudgeDisplayShortName(j.id, judges, j.shortName),
+          value: rec ? formatScore(rec.total) : 'NIL',
+        };
+      });
+      const r2JudgeTokens = activeJudges.map((j) => {
+        const rec = summary.r2.submittedRecords.find((r) => r.judgeId === j.id);
+        return {
+          judgeId: j.id,
+          label: getJudgeDisplayShortName(j.id, judges, j.shortName),
+          value: rec ? formatScore(rec.total) : 'NIL',
         };
       });
 
-    const orderedScores = ranked
-      .map((r) => r.final)
-      .filter((v): v is number => v !== null)
-      .sort((a, b) => b - a);
-
-    return ranked.map((row) => ({
-      ...row,
-      rank: row.final === null ? null : orderedScores.indexOf(row.final) + 1,
-    }));
-  }, [teams, evaluations, eventState, activeJudges, partitions]);
+      return {
+        team,
+        r1: summary.r1,
+        r2: summary.r2,
+        r1Status,
+        finalScore: summary.combinedScore,
+        displaySortScore: summary.displaySortScore,
+        finalRank: rankByTeamId.get(team.id) ?? null,
+        r1JudgeTokens,
+        r2JudgeTokens,
+      };
+    });
+  }, [teams, eventState, activeJudges, evaluations, judges, rankByTeamId]);
 
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = rows.filter((r) => {
-      if (onlyShortlisted && !r.team.shortlisted) return false;
+      const collegeLower = (r.team.collegeName ?? '').trim().toLowerCase();
+      const deptLower = (r.team.departmentName ?? '').trim().toLowerCase();
+
+      if (departmentFilter !== 'all' && deptLower !== departmentFilter) {
+        return false;
+      }
+      if (collegeFilter !== 'all' && collegeLower !== collegeFilter) {
+        return false;
+      }
+      if (progressionFilter === 'round1_only' && r.team.shortlisted) {
+        return false;
+      }
+      if (progressionFilter === 'round2_advanced' && !r.team.shortlisted) {
+        return false;
+      }
+      if (qualificationFilter === 'selected' && r.r1Status !== 'Selected') {
+        return false;
+      }
+      if (qualificationFilter === 'eliminated' && r.r1Status !== 'Not Selected') {
+        return false;
+      }
+      if (qualificationFilter === 'pending' && r.r1Status !== 'Pending') {
+        return false;
+      }
+
       if (!q) return true;
-      return [r.team.id, r.team.name, r.team.collegeName, r.team.problemCode, r.team.members.join(' ')]
+      return [
+        r.team.id,
+        r.team.name,
+        r.team.collegeName ?? '',
+        r.team.departmentName ?? '',
+        r.team.problemCode,
+        r.team.members.join(' '),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-    const value = (r: (typeof filtered)[number]): string | number => {
-      switch (sortKey) {
-        case 'name':
-          return r.team.name.toLowerCase();
-        case 'collegeName':
-          return (r.team.collegeName ?? '').toLowerCase();
-        case 'problemCode':
-          return r.team.problemCode || '';
-        case 'r1':
-          return r.r1.officialScore ?? -1;
-        case 'r2':
-          return r.r2.officialScore ?? -1;
-        case 'final':
-          return r.final ?? -1;
-        default:
-          return r.team.id.toLowerCase();
-      }
-    };
+
     return [...filtered].sort((a, b) => {
-      const av = value(a);
-      const bv = value(b);
-      const cmp = typeof av === 'number' && typeof bv === 'number'
-        ? av - bv
-        : String(av).localeCompare(String(bv));
+      let cmp = 0;
+      switch (sortKey) {
+        case 'rank': {
+          const rA = a.finalRank ?? Number.MAX_SAFE_INTEGER;
+          const rB = b.finalRank ?? Number.MAX_SAFE_INTEGER;
+          cmp = rA - rB;
+          if (cmp === 0) cmp = compareTeamIds(a.team.id, b.team.id);
+          break;
+        }
+        case 'name':
+          cmp = a.team.name.localeCompare(b.team.name);
+          break;
+        case 'departmentName':
+          cmp = (a.team.departmentName ?? '').localeCompare(
+            b.team.departmentName ?? ''
+          );
+          break;
+        case 'collegeName':
+          cmp = (a.team.collegeName ?? '').localeCompare(
+            b.team.collegeName ?? ''
+          );
+          break;
+        case 'problemCode':
+          cmp = (a.team.problemCode || '').localeCompare(
+            b.team.problemCode || ''
+          );
+          break;
+        case 'r1':
+          cmp = (a.r1.officialScore ?? -1) - (b.r1.officialScore ?? -1);
+          break;
+        case 'r1Status':
+          cmp = a.r1Status.localeCompare(b.r1Status);
+          break;
+        case 'r2':
+          cmp = (a.r2.officialScore ?? -1) - (b.r2.officialScore ?? -1);
+          break;
+        case 'final':
+          cmp = (a.finalScore ?? -1) - (b.finalScore ?? -1);
+          break;
+        default:
+          cmp = compareTeamIds(a.team.id, b.team.id);
+      }
       return ascending ? cmp : -cmp;
     });
-  }, [rows, search, onlyShortlisted, sortKey, ascending]);
+  }, [
+    rows,
+    search,
+    departmentFilter,
+    collegeFilter,
+    progressionFilter,
+    qualificationFilter,
+    sortKey,
+    ascending,
+  ]);
+
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    departmentFilter !== 'all' ||
+    collegeFilter !== 'all' ||
+    progressionFilter !== 'all' ||
+    qualificationFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearch('');
+    setDepartmentFilter('all');
+    setCollegeFilter('all');
+    setProgressionFilter('all');
+    setQualificationFilter('all');
+  };
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setAscending((v) => !v);
     else {
       setSortKey(key);
-      setAscending(true);
+      setAscending(key === 'r1' || key === 'r2' || key === 'final' ? false : true);
     }
   };
 
-  const head = (label: string, key?: SortKey) => (
+  const buildExports = () => {
+    const parts: string[] = [];
+    if (departmentFilter !== 'all') parts.push(`Dept: ${departmentFilter}`);
+    if (collegeFilter !== 'all') parts.push(`College: ${collegeFilter}`);
+    if (progressionFilter !== 'all') parts.push(`Round: ${progressionFilter}`);
+    if (qualificationFilter !== 'all') parts.push(`Status: ${qualificationFilter}`);
+
+    return buildAllTeamsReportWorkbooks({
+      rows: visibleRows.map((r) => ({
+        team: r.team,
+        r1Score: r.r1.officialScore,
+        r1Status: r.r1Status,
+        r2Score: r.r2.officialScore,
+        finalScore: r.finalScore,
+        finalRank: r.finalRank,
+      })),
+      activeJudges,
+      allJudges: judges,
+      evaluations,
+      eventState,
+      filterNote: parts.length > 0 ? parts.join(' | ') : undefined,
+    });
+  };
+
+  const head = (label: string, key?: SortKey, alignRight = false) => (
     <th
       key={label}
-      className="px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.12em] text-[#A5B4FC] whitespace-nowrap border-b border-white/[0.14]"
+      className={`px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[#A5B4FC] whitespace-nowrap border-b border-white/[0.14] ${
+        alignRight ? 'text-right' : 'text-left'
+      }`}
     >
       {key ? (
         <button
           type="button"
           onClick={() => toggleSort(key)}
-          className="inline-flex items-center gap-1 hover:text-white no-print"
+          className={`inline-flex items-center gap-1 hover:text-white no-print ${
+            alignRight ? 'ml-auto' : ''
+          }`}
         >
           {label}
           <ArrowUpDown className="w-3 h-3" />
@@ -137,42 +315,162 @@ export function AllTeamsView() {
             All Teams — Master Sheet
           </h1>
           <p className="text-[13.5px] text-text-secondary">
-            Every registered team with round progression, scores and final standing.
+            Complete registered roster with department, college, assigned chit, dynamic judge scores (NIL if unsubmitted), round progression, and final standing.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-4 rounded-[11px] text-[13px] font-semibold"
-        >
-          <Printer className="w-4 h-4" />
-          Print / Save PDF
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => buildExports().downloadExcel()}
+            className="apple-btn-primary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[11px] text-[13px] font-semibold whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Export Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => buildExports().downloadPdf()}
+            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[11px] text-[13px] font-medium whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Export PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-[11px] text-[13px] font-medium whitespace-nowrap shrink-0"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Print</span>
+          </button>
+        </div>
       </section>
 
-      <section className="flex flex-wrap items-center gap-3 no-print">
-        <label className="flex items-center gap-2 min-h-10 px-3 rounded-[10px] bg-white/[0.06] border border-white/[0.10] flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-text-secondary" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search team, college, problem or member…"
-            className="flex-1 bg-transparent text-[13px] text-on-surface outline-none placeholder:text-text-secondary"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-[12.5px] text-text-secondary cursor-pointer">
-          <input
-            type="checkbox"
-            checked={onlyShortlisted}
-            onChange={(e) => setOnlyShortlisted(e.target.checked)}
-            className="accent-[#6366F1]"
-          />
-          Shortlisted only
-        </label>
-        <span className="font-mono text-[11px] text-text-secondary tabular-nums">
-          {visibleRows.length} of {teams.length} teams
-        </span>
+      {/* Interactive Filter Toolbar */}
+      <section
+        aria-label="All Teams filters"
+        className="apple-card rounded-[16px] p-4 flex flex-col gap-3 no-print"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="flex items-center gap-2 min-h-10 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] flex-1 min-w-[240px]">
+            <Search className="w-4 h-4 text-[#98989D] shrink-0" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Team ID, Name, Member, Department, College, or Problem Code..."
+              className="flex-1 bg-transparent text-[13px] text-on-surface outline-none placeholder:text-[#98989D]"
+            />
+          </label>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-[10px] bg-white/[0.06] border border-white/[0.08] text-[12.5px] font-medium text-text-secondary hover:text-on-surface whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Filters</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {/* Department Filter */}
+          <div className="relative">
+            <select
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              aria-label="Filter by Department"
+              className="appearance-none w-full min-h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] text-on-surface border border-white/[0.08] text-[12.5px] font-medium focus:border-[#0A84FF] focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-[#1C1C1E]">
+                All Departments ({departmentOptions.length})
+              </option>
+              {departmentOptions.map((d) => (
+                <option key={d.value} value={d.value} className="bg-[#1C1C1E]">
+                  {d.label} ({d.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          {/* College Filter */}
+          <div className="relative">
+            <select
+              value={collegeFilter}
+              onChange={(e) => setCollegeFilter(e.target.value)}
+              aria-label="Filter by College"
+              className="appearance-none w-full min-h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] text-on-surface border border-white/[0.08] text-[12.5px] font-medium focus:border-[#0A84FF] focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-[#1C1C1E]">
+                All Colleges ({collegeOptions.length})
+              </option>
+              {collegeOptions.map((c) => (
+                <option key={c.value} value={c.value} className="bg-[#1C1C1E]">
+                  {c.label} ({c.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          {/* Round Progression Filter */}
+          <div className="relative">
+            <select
+              value={progressionFilter}
+              onChange={(e) =>
+                setProgressionFilter(e.target.value as RoundProgressionFilter)
+              }
+              aria-label="Filter by Round Progression"
+              className="appearance-none w-full min-h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] text-on-surface border border-white/[0.08] text-[12.5px] font-medium focus:border-[#0A84FF] focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-[#1C1C1E]">
+                All Round Progression
+              </option>
+              <option value="round1_only" className="bg-[#1C1C1E]">
+                Round 1 Only (Not Advanced)
+              </option>
+              <option value="round2_advanced" className="bg-[#1C1C1E]">
+                Advanced to Round 2
+              </option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          {/* Qualification Status Filter */}
+          <div className="relative">
+            <select
+              value={qualificationFilter}
+              onChange={(e) =>
+                setQualificationFilter(e.target.value as QualificationFilter)
+              }
+              aria-label="Filter by Qualification Status"
+              className="appearance-none w-full min-h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] text-on-surface border border-white/[0.08] text-[12.5px] font-medium focus:border-[#0A84FF] focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-[#1C1C1E]">
+                All Qualification Statuses
+              </option>
+              <option value="selected" className="bg-[#1C1C1E]">
+                Selected (Round 2)
+              </option>
+              <option value="eliminated" className="bg-[#1C1C1E]">
+                Eliminated / Not Selected
+              </option>
+              <option value="pending" className="bg-[#1C1C1E]">
+                Pending Decision
+              </option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        </div>
+
+        <p className="text-[12px] text-text-secondary tabular-nums">
+          Showing <span className="text-on-surface font-semibold">{visibleRows.length}</span> of{' '}
+          <span className="text-on-surface font-semibold">{teams.length}</span> registered teams · Unsubmitted judge scores render as <span className="font-mono text-text-secondary">NIL</span> in exports
+        </p>
       </section>
 
       <section className="apple-card print-card all-teams-print-table rounded-[16px] overflow-hidden">
@@ -184,140 +482,159 @@ export function AllTeamsView() {
             {visibleRows.length} teams · Generated {new Date().toLocaleString()}
           </p>
         </div>
+
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
-              <tr>
-                    {head('#')}
-                {head('Team', 'teamId')}
-                {head('Registration')}
+              <tr className="bg-white/[0.03]">
+                {head('Team ID', 'teamId')}
+                {head('Team Name', 'name')}
+                {head('Member Names')}
+                {head('Department', 'departmentName')}
                 {head('College', 'collegeName')}
-                {head('Members')}
-                {head('Chit', 'problemCode')}
-                {head('Partition')}
-                {head('R1 Status')}
-                {head('R1 Score', 'r1')}
-                {head('R1 Judge Scores')}
-                {head('R1 Outcome')}
-                {head('R2 Status')}
-                {head('R2 Score', 'r2')}
-                {head('R2 Judge Scores')}
-                {head('Final', 'final')}
+                {head('Assigned Problem', 'problemCode')}
+                {head('Round 1 Score', 'r1', true)}
+                {head('R1 Judge Breakdown')}
+                {head('Round 1 Status', 'r1Status')}
+                {head('Round 2 Score', 'r2', true)}
+                {head('R2 Judge Breakdown')}
+                {head('Final Total', 'final', true)}
+                {head('Final Rank', 'rank', true)}
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row, idx) => (
+              {visibleRows.map((row) => (
                 <tr
                   key={row.team.id}
                   className={`border-b border-white/[0.06] transition-colors hover:bg-white/[0.04] ${
-                    row.rank && row.rank <= 3 ? 'bg-[#818CF8]/[0.07]' : ''
+                    row.finalRank && row.finalRank <= 3 ? 'bg-[#818CF8]/[0.07]' : ''
                   }`}
                 >
-                  <td className="px-3 py-2.5 font-mono text-text-secondary tabular-nums">
-                    {row.rank ? (
-                      <span className="inline-flex items-center gap-1 text-[#A5B4FC]">
-                        {row.rank <= 3 && <Trophy className="w-3 h-3 no-print" />}
-                        {row.rank}
-                      </span>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-2.5 font-mono text-[12px] font-semibold text-[#0A84FF] whitespace-nowrap">
                     <button
                       type="button"
-                      onClick={() => navigate('agentxec', row.team.id)}
-                      className="text-left hover:text-[#64D2FF] no-print"
+                      onClick={() =>
+                        navigate(row.team.shortlisted ? 'agentxec' : 'evaluate-r1', row.team.id)
+                      }
+                      className="hover:underline no-print"
                     >
-                      <span className="block font-mono text-[11px] text-[#A5B4FC]">
-                        {row.team.id}
-                      </span>
-                      <span className="block font-medium text-on-surface">
-                        {row.team.name}
-                      </span>
-                    </button>
-                    <span className="print:hidden font-mono text-[11px] text-[#A5B4FC]">
                       {row.team.id}
-                    </span>
-                    <span className="hidden print:block font-medium">
-                      {row.team.id} — {row.team.name}
-                    </span>
+                    </button>
+                    <span className="hidden print:inline">{row.team.id}</span>
                   </td>
-                  <td className="px-3 py-2.5 text-text-secondary">{row.team.registrationStatus}</td>
-                  <td className="px-3 py-2.5 text-text-secondary">
-                    {row.team.collegeName || '—'}
+
+                  <td className="px-3 py-2.5 font-medium text-on-surface min-w-[160px]">
+                    {row.team.name}
                   </td>
-                  <td className="px-3 py-2.5 text-text-secondary">
+
+                  <td className="px-3 py-2.5 text-text-secondary min-w-[190px]">
                     {row.team.members.join(', ') || '—'}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[#64D2FF]">
+
+                  <td className="px-3 py-2.5 text-text-secondary whitespace-nowrap">
+                    {row.team.departmentName || '—'}
+                  </td>
+
+                  <td className="px-3 py-2.5 text-text-secondary min-w-[170px]">
+                    {row.team.collegeName || '—'}
+                  </td>
+
+                  <td className="px-3 py-2.5 font-mono text-[#64D2FF] whitespace-nowrap">
                     {row.team.problemCode || '—'}
                   </td>
-                  <td className="px-3 py-2.5 text-text-secondary">{row.partition}</td>
-                  <td className="px-3 py-2.5">
+
+                  <td className="px-3 py-2.5 font-mono text-right tabular-nums whitespace-nowrap font-semibold text-on-surface">
+                    {row.r1.officialScore === null
+                      ? 'Pending'
+                      : `${formatScore(row.r1.officialScore)} / 50`}
+                  </td>
+
+                  <td className="px-3 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      {row.r1JudgeTokens.map((tok) => (
+                        <span
+                          key={tok.judgeId}
+                          className={`px-1.5 py-0.5 rounded-[5px] border ${
+                            tok.value === 'NIL'
+                              ? 'bg-white/[0.03] border-white/[0.07] text-[#98989D]'
+                              : 'bg-white/[0.06] border-white/[0.1] text-on-surface'
+                          }`}
+                        >
+                          {tok.label}: {tok.value}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+
+                  <td className="px-3 py-2.5 whitespace-nowrap">
                     <span
-                      className={`font-medium ${
-                        row.r1.statusLabel === 'Evaluated'
-                          ? 'text-success'
-                          : row.r1.statusLabel === 'Pending'
-                          ? 'text-text-secondary'
-                          : 'text-warning'
+                      className={`inline-flex px-2 py-0.5 rounded-[6px] text-[11.5px] font-semibold ${
+                        row.r1Status === 'Selected'
+                          ? 'bg-success/15 text-success border border-success/30'
+                          : row.r1Status === 'Not Selected'
+                          ? 'bg-danger/15 text-danger border border-danger/30'
+                          : 'bg-white/[0.07] text-text-secondary border border-white/[0.1]'
                       }`}
                     >
-                      {row.r1.statusLabel}
+                      {row.r1Status}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 font-mono tabular-nums">
-                    {row.r1.officialScore === null ? '—' : formatScore(row.r1.officialScore)}
+
+                  <td className="px-3 py-2.5 font-mono text-right tabular-nums whitespace-nowrap font-semibold text-[#64D2FF]">
+                    {!row.team.shortlisted
+                      ? 'NIL'
+                      : row.r2.officialScore === null
+                      ? 'Pending'
+                      : `${formatScore(row.r2.officialScore)} / 50`}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-text-secondary whitespace-nowrap">
-                    {row.r1JudgeScores}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    {eventState.round1Status !== 'completed' ? (
-                      <span className="text-text-secondary">Undecided</span>
-                    ) : row.team.shortlisted ? (
-                      <span className="text-success font-medium">Advanced</span>
-                    ) : row.team.registrationStatus === 'Withdrawn' ? (
-                      <span className="text-text-secondary">Withdrawn</span>
+
+                  <td className="px-3 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                    {!row.team.shortlisted ? (
+                      <span className="text-[#98989D]">NIL</span>
                     ) : (
-                      <span className="text-danger">Eliminated</span>
+                      <div className="flex items-center gap-1.5">
+                        {row.r2JudgeTokens.map((tok) => (
+                          <span
+                            key={tok.judgeId}
+                            className={`px-1.5 py-0.5 rounded-[5px] border ${
+                              tok.value === 'NIL'
+                                ? 'bg-white/[0.03] border-white/[0.07] text-[#98989D]'
+                                : 'bg-white/[0.06] border-white/[0.1] text-on-surface'
+                            }`}
+                          >
+                            {tok.label}: {tok.value}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={`font-medium ${
-                        eventState.round2Status === 'not_started'
-                          ? 'text-text-secondary'
-                          : row.r2.statusLabel === 'Evaluated'
-                          ? 'text-success'
-                          : row.r2.statusLabel === 'Pending'
-                          ? 'text-text-secondary'
-                          : 'text-warning'
-                      }`}
-                    >
-                      {eventState.round2Status === 'not_started'
-                        ? row.team.shortlisted
-                          ? 'Awaiting R2'
-                          : 'Not advanced'
-                        : row.r2.statusLabel}
-                    </span>
+
+                  <td className="px-3 py-2.5 font-mono text-right tabular-nums whitespace-nowrap font-semibold text-on-surface">
+                    {row.finalScore === null
+                      ? 'Pending'
+                      : `${formatScore(row.finalScore)} / 100`}
                   </td>
-                  <td className="px-3 py-2.5 font-mono tabular-nums">
-                    {row.r2.officialScore === null ? '—' : formatScore(row.r2.officialScore)}
-                  </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-text-secondary whitespace-nowrap">
-                    {row.r2JudgeScores}
-                  </td>
-                  <td className="px-3 py-2.5 font-mono tabular-nums font-semibold text-on-surface">
-                    {row.final === null ? '—' : formatScore(row.final)}
+
+                  <td className="px-3 py-2.5 font-mono text-right tabular-nums whitespace-nowrap">
+                    {row.finalRank ? (
+                      <span
+                        className={`inline-flex items-center gap-1 font-semibold ${
+                          row.finalRank <= 3 ? 'text-[#64D2FF]' : 'text-on-surface'
+                        }`}
+                      >
+                        {row.finalRank <= 3 && <Trophy className="w-3.5 h-3.5 no-print" />}
+                        {formatOrdinalRank(row.finalRank)}
+                      </span>
+                    ) : (
+                      <span className="text-text-secondary">—</span>
+                    )}
                   </td>
                 </tr>
               ))}
               {visibleRows.length === 0 && (
                 <tr>
-                  <td colSpan={15} className="px-3 py-10 text-center text-text-secondary">
-                    No teams match the current filter.
+                  <td colSpan={13} className="px-3 py-10 text-center text-text-secondary">
+                    No teams match the current filters.
                   </td>
                 </tr>
               )}

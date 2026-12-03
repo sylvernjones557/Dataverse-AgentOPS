@@ -106,6 +106,17 @@
           "type": "string",
           "maxLength": 64
         },
+        "adminSessionActive": {
+          "type": "boolean"
+        },
+        "adminLastHeartbeatAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "adminSessionId": {
+          "type": "string",
+          "maxLength": 64
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -141,13 +152,6 @@
         "finalResultsPublished": {
           "type": "boolean"
         },
-        "partitionMode": {
-          "type": "string",
-          "enum": ["enabled", "disabled"]
-        },
-        "partitionCount": {
-          "type": "integer"
-        },
         "shortlistConfirmed": {
           "type": "boolean"
         },
@@ -161,7 +165,11 @@
         },
         "activeJudgeEmails": {
           "type": "array",
-          "description": "Bounded list of up to 2 active judge verified emails."
+          "description": "Bounded list of up to 3 active judge verified emails."
+        },
+        "manualFinalOrder": {
+          "type": "array",
+          "description": "Optional Admin-persisted manual ranking order of shortlisted team IDs."
         },
         "updatedAt": {
           "type": "string",
@@ -172,8 +180,6 @@
         "round1Status",
         "round2Status",
         "finalResultsPublished",
-        "partitionMode",
-        "partitionCount",
         "shortlistConfirmed",
         "round2ScoringMode",
         "activeJudgeEmails",
@@ -231,7 +237,7 @@
     },
     "Team": {
       "title": "Team",
-      "description": "Persistent team record with 1-3 students, assigned problem code, partition, and shortlist flag.",
+      "description": "Persistent team record with 1-3 students, assigned problem code, and shortlist flag.",
       "type": "object",
       "properties": {
         "id": {
@@ -261,16 +267,12 @@
           "type": "string",
           "maxLength": 24
         },
-        "partitionId": {
-          "type": "string",
-          "maxLength": 16
-        },
         "shortlisted": {
           "type": "boolean"
         },
         "assignedJudgeEmails": {
           "type": "array",
-          "description": "Bounded list (max 2) of verified judge emails permitted to evaluate this team."
+          "description": "Bounded list (max 3) of verified judge emails permitted to evaluate this team."
         },
         "createdAt": {
           "type": "string",
@@ -287,7 +289,6 @@
         "members",
         "registrationStatus",
         "problemCode",
-        "partitionId",
         "shortlisted",
         "assignedJudgeEmails",
         "createdAt",
@@ -323,7 +324,7 @@
         },
         "allowedJudgeEmails": {
           "type": "array",
-          "description": "Bounded list (max 2) of active judge emails allowed to view statements."
+          "description": "Bounded list (max 3) of active judge emails allowed to view statements."
         },
         "createdAt": {
           "type": "string",
@@ -398,7 +399,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "enum": ["j1", "j2"]
+          "enum": ["j1", "j2", "j3"]
         },
         "name": {
           "type": "string",
@@ -437,34 +438,49 @@
       },
       "required": ["id", "name", "shortName", "role", "username", "email", "uid", "active", "updatedAt"]
     },
-    "Partition": {
-      "title": "Partition",
-      "description": "Round 1 sequential partition assigned to one active judge.",
+    "JudgePresence": {
+      "title": "JudgePresence",
+      "description": "Real-time presence indicator for active team evaluation and judge collision detection.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "enum": ["p1", "p2"]
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60
-        },
         "judgeId": {
           "type": "string",
-          "maxLength": 16
+          "enum": ["j1", "j2", "j3"]
+        },
+        "judgeName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "shortName": {
+          "type": "string",
+          "maxLength": 40
         },
         "judgeEmail": {
           "type": "string",
+          "format": "email",
           "maxLength": 200
+        },
+        "activeTeamId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "round": {
+          "type": "string",
+          "enum": ["round1", "round2", ""]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "viewerEmails": {
+          "type": "array",
+          "description": "Bounded list (max 3) of active judge emails permitted to observe live presence."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["id", "name", "judgeId", "judgeEmail", "updatedAt"]
+      "required": ["judgeId", "judgeName", "shortName", "judgeEmail", "activeTeamId", "round", "active", "viewerEmails", "updatedAt"]
     },
     "EvaluationRecord": {
       "title": "EvaluationRecord",
@@ -487,12 +503,20 @@
         },
         "judgeId": {
           "type": "string",
-          "enum": ["j1", "j2"]
+          "enum": ["j1", "j2", "j3"]
         },
         "judgeEmail": {
           "type": "string",
           "format": "email",
           "maxLength": 200
+        },
+        "judgeShortName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "viewerJudgeEmails": {
+          "type": "array",
+          "description": "Bounded list (max 3) of active judge emails allowed to inspect Round 1 and Round 2 peer status."
         },
         "status": {
           "type": "string",
@@ -555,15 +579,29 @@
           "type": "string",
           "enum": [
             "start_round1",
+            "stop_reset_round1",
             "complete_round1",
             "override_complete_round1",
             "reopen_round1",
             "start_round2",
+            "stop_reset_round2",
             "complete_round2",
             "reopen_round2",
             "set_round2_mode",
             "publish_final_results",
-            "confirm_shortlist"
+            "confirm_shortlist",
+            "save_evaluation_draft",
+            "submit_evaluation",
+            "reopen_evaluation",
+            "sign_in",
+            "sign_out",
+            "manage_team",
+            "manage_problem",
+            "manage_judge",
+            "assign_problem",
+            "update_event_config",
+            "shortlist_change",
+            "review_registration"
           ]
         },
         "actorEmail": {
@@ -623,15 +661,15 @@
     },
     "/judges/{judgeId}": {
       "schema": { "$ref": "#/entities/Judge" },
-      "description": "Configured judges (j1, j2) with verified sign-in emails."
+      "description": "Configured judges (j1, j2, j3) with verified sign-in emails."
     },
-    "/partitions/{partitionId}": {
-      "schema": { "$ref": "#/entities/Partition" },
-      "description": "Round 1 partitions (p1, p2) mapped to active judges."
+    "/judgePresence/{judgeId}": {
+      "schema": { "$ref": "#/entities/JudgePresence" },
+      "description": "Live evaluation presence and collision state for active judges (j1, j2, j3)."
     },
     "/evaluations/{evalId}": {
       "schema": { "$ref": "#/entities/EvaluationRecord" },
-      "description": "Private per-judge Round 1 and Round 2 evaluations."
+      "description": "Per-judge Round 1 and Round 2 peer-visible evaluations."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

@@ -2,7 +2,6 @@ import {
   EventPublicConfig,
   EventState,
   Judge,
-  Partition,
   Round1Scores,
   Round2Scores,
 } from '../types/evaluation';
@@ -44,21 +43,24 @@ export const DEFAULT_PUBLIC_CONFIG: EventPublicConfig = {
   round2EndsAtIso: '',
   activeRoundCountdownEndsAtIso: '',
   activeCountdownLabel: '',
+  adminSessionActive: false,
+  adminLastHeartbeatAtIso: '',
+  adminSessionId: '',
 };
 
 export const DEFAULT_EVENT_STATE: EventState = {
   round1Status: 'not_started',
   round2Status: 'not_started',
   finalResultsPublished: false,
-  partitionMode: 'enabled',
-  partitionCount: 2,
   shortlistConfirmed: false,
   round2ScoringMode: 'normal_two_judge',
   round2ExceptionJudgeId: '',
   activeJudgeEmails: [
     'judge1@judge.agentops.local',
     'judge2@judge.agentops.local',
+    'judge3@judge.agentops.local',
   ],
+  manualFinalOrder: [],
 };
 
 export const DEFAULT_JUDGES: Judge[] = [
@@ -82,20 +84,15 @@ export const DEFAULT_JUDGES: Judge[] = [
     uid: '',
     active: true,
   },
-];
-
-export const DEFAULT_PARTITIONS: Partition[] = [
   {
-    id: 'p1',
-    name: 'Partition 1',
-    judgeId: 'j1',
-    judgeEmail: 'judge1@judge.agentops.local',
-  },
-  {
-    id: 'p2',
-    name: 'Partition 2',
-    judgeId: 'j2',
-    judgeEmail: 'judge2@judge.agentops.local',
+    id: 'j3',
+    name: 'Judge 3',
+    shortName: 'Judge 3',
+    role: 'Panel Evaluator · Seat 3',
+    username: 'judge3',
+    email: 'judge3@judge.agentops.local',
+    uid: '',
+    active: true,
   },
 ];
 
@@ -138,35 +135,67 @@ export const SAMPLE_PROBLEMS = [
   },
 ];
 
-export const SAMPLE_TEAMS = [
+export const SAMPLE_TEAMS: Array<{
+  name: string;
+  collegeName: string;
+  departmentName: string;
+  applicationType: 'online' | 'on_spot';
+  members: string[];
+}> = [
   {
     name: 'Neural Architects',
     collegeName: 'Loyola College, Chennai',
+    departmentName: 'Data Science',
+    applicationType: 'online',
     members: ['Aarav Mehta', 'Priya Nair', 'Kabir Rao'],
   },
   {
     name: 'Data Titans',
     collegeName: 'Anna University, Chennai',
+    departmentName: 'Computer Science',
+    applicationType: 'online',
     members: ['Rohan Verma', 'Sneha Kulkarni', 'Dev Patel'],
   },
   {
     name: 'AI Mavericks',
     collegeName: 'SSN College of Engineering',
+    departmentName: 'AI & Machine Learning',
+    applicationType: 'on_spot',
     members: ['Ananya Sharma', 'Siddharth Joshi'],
   },
   {
     name: 'Logic Labs',
     collegeName: 'SRM Institute of Science & Technology',
+    departmentName: 'Information Technology',
+    applicationType: 'online',
     members: ['Vikram Iyer', 'Meera Krishnan', 'Neel Das'],
   },
   {
     name: 'Visionary Agents',
     collegeName: 'VIT Chennai',
+    departmentName: 'Robotics & AI',
+    applicationType: 'on_spot',
     members: ['Ishaan Gupta', 'Tara Menon'],
   },
   {
     name: 'Quantum Builders',
     collegeName: 'PSG College of Technology',
+    departmentName: 'Cyber Security',
+    applicationType: 'online',
     members: ['Karan Malhotra', 'Riya Sen', 'Aditya Bose'],
+  },
+  {
+    name: 'Prompt Pioneers',
+    collegeName: 'Madras Institute of Technology',
+    departmentName: 'Software Engineering',
+    applicationType: 'online',
+    members: ['Nikhil Subramanian', 'Divya Ramesh', 'Arjun Rao'],
+  },
+  {
+    name: 'Synapse Crew',
+    collegeName: 'SASTRA Deemed University',
+    departmentName: 'Cloud & Edge Systems',
+    applicationType: 'on_spot',
+    members: ['Harish Kumar', 'Pooja Varma'],
   },
 ];

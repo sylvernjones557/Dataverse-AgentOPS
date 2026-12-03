@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   List,
   Pencil,
   Plus,
+  Radio,
   Search,
   Tag,
   Trash2,
@@ -13,11 +14,13 @@ import {
 } from 'lucide-react';
 import { useEvaluation } from '../context/EvaluationContext';
 import { ApplicationType, ProblemStatement, RegistrationStatus, Team } from '../types/evaluation';
-import { collegeDepartmentKey } from '../utils/teamEligibility';
+import { collegeDepartmentKey, isTeamEligible } from '../utils/teamEligibility';
 import {
   compareTeamIds,
   formatScore,
+  getJudgeDisplayShortName,
   getTeamRound1Summary,
+  isPresenceLive,
 } from '../utils/scoring';
 import { AppleModal } from '../components/AppleModal';
 
@@ -25,10 +28,11 @@ export function TeamsView() {
   const {
     activeWorkspaceRole,
     matchedJudge,
-    teams,
     eventState,
+    teams,
+    judges,
     activeJudges,
-    partitions,
+    judgePresence,
     evaluations,
     problemStatements,
     navigate,
@@ -41,6 +45,11 @@ export function TeamsView() {
   } = useEvaluation();
 
   const isAdmin = activeWorkspaceRole === 'admin';
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const chitUsageCount = (prob: ProblemStatement) =>
     prob.assignedTeamIds?.length ?? (prob.assignedTeamId ? 1 : 0);
@@ -107,7 +116,6 @@ export function TeamsView() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [partitionFilter, setPartitionFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'id' | 'desc' | 'asc'>('id');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
@@ -118,7 +126,7 @@ export function TeamsView() {
   const [collegeNameInput, setCollegeNameInput] = useState('');
   const [departmentNameInput, setDepartmentNameInput] = useState('');
   const [applicationTypeInput, setApplicationTypeInput] = useState<ApplicationType>('online');
-  const [duplicateDepartmentAlert, setDuplicateDepartmentAlert] = useState(false);
+  const [, setDuplicateDepartmentAlert] = useState(false);
   const [membersInput, setMembersInput] = useState<string[]>(['', '']);
   const [regStatusInput, setRegStatusInput] =
     useState<RegistrationStatus>('Registered');
@@ -148,26 +156,51 @@ export function TeamsView() {
   const [assignError, setAssignError] = useState<string | null>(null);
   const [savingChit, setSavingChit] = useState(false);
 
-  const partitionMap = useMemo(() => {
-    const map = new Map<string, { name: string; judgeShort: string }>();
-    for (const p of partitions) {
-      const judge = activeJudges.find((j) => j.id === p.judgeId);
-      map.set(p.id, {
-        name: p.name,
-        judgeShort: judge?.shortName ?? 'Unassigned',
+  const visibleTeams = useMemo(
+    () => (isAdmin ? teams : teams.filter(isTeamEligible)),
+    [isAdmin, teams]
+  );
+
+  const livePresenceByTeam = useMemo(() => {
+    const activeIds = new Set(activeJudges.map((j) => j.id));
+    const map = new Map<
+      string,
+      Array<{ judgeId: string; shortName: string }>
+    >();
+    for (const p of judgePresence) {
+      if (
+        p.round !== 'round1' ||
+        !p.activeTeamId ||
+        (activeIds.size > 0 && !activeIds.has(p.judgeId)) ||
+        !isPresenceLive(p, nowMs)
+      ) {
+        continue;
+      }
+      const list = map.get(p.activeTeamId) ?? [];
+      list.push({
+        judgeId: p.judgeId,
+        shortName: getJudgeDisplayShortName(p.judgeId, judges, p.shortName),
       });
+      map.set(p.activeTeamId, list);
     }
     return map;
-  }, [partitions, activeJudges]);
+  }, [judgePresence, activeJudges, judges, nowMs]);
 
   const teamViewRows = useMemo(() => {
-    return teams.map((team) => {
+    return visibleTeams.map((team) => {
+      const summary = getTeamRound1Summary(team, activeJudges, evaluations);
+      const liveEvaluators = livePresenceByTeam.get(team.id) ?? [];
+      const isCollision = liveEvaluators.length >= 2;
+
       if (!isAdmin && matchedJudge) {
-        const ownEval = evaluations.find(
-          (e) =>
-            e.round === 'round1' &&
-            e.teamId === team.id &&
-            e.judgeId === matchedJudge.id
+        const ownEval = summary.judgeRecords.find(
+          (r) => r.judgeId === matchedJudge.id
+        );
+        const peerRecords = summary.judgeRecords.filter(
+          (r) => r.judgeId !== matchedJudge.id
+        );
+        const peerLiveEvaluators = liveEvaluators.filter(
+          (le) => le.judgeId !== matchedJudge.id
         );
         const statusLabel =
           ownEval?.status === 'Submitted'
@@ -175,49 +208,70 @@ export function TeamsView() {
             : ownEval?.status === 'Draft'
             ? 'Draft'
             : 'Pending';
+        const peerBadges = peerRecords.map((rec) => ({
+          judgeId: rec.judgeId,
+          shortName: getJudgeDisplayShortName(rec.judgeId, judges, rec.judgeShortName),
+          score: rec.total,
+          status: rec.status,
+        }));
         return {
           team,
+          summary,
           displayScore: ownEval ? ownEval.total : null,
           statusLabel,
-          judgeBadges: ownEval
-            ? [
-                {
-                  judgeId: matchedJudge.id,
-                  shortName: matchedJudge.shortName,
-                  score: ownEval.total,
-                  status: ownEval.status,
-                },
-              ]
-            : [],
+          footerCaption:
+            peerRecords.length > 0
+              ? `You · ${peerRecords.length} peer ${peerRecords.length === 1 ? 'eval' : 'evals'} saved`
+              : 'Your Round 1 Score',
+          judgeBadges: peerBadges,
+          liveEvaluators: peerLiveEvaluators,
+          allLiveCount: liveEvaluators.length,
+          isCollision,
         };
       }
 
-      const summary = getTeamRound1Summary(
-        team,
-        eventState,
-        activeJudges,
-        partitions,
-        evaluations
-      );
-      const judgeBadges = summary.expectedJudgeIds.map((jid) => {
-        const j = activeJudges.find((item) => item.id === jid);
-        const rec = summary.judgeRecords.find((r) => r.judgeId === jid);
-        return {
-          judgeId: jid,
-          shortName: j?.shortName ?? jid.toUpperCase(),
-          score: rec ? rec.total : null,
-          status: rec ? rec.status : ('Pending' as const),
-        };
-      });
+      const judgeBadges = summary.judgeRecords.map((rec) => ({
+        judgeId: rec.judgeId,
+        shortName: getJudgeDisplayShortName(rec.judgeId, judges, rec.judgeShortName),
+        score: rec.total,
+        status: rec.status,
+      }));
+      const submittedCount = summary.submittedRecords.length;
 
       return {
         team,
+        summary,
         displayScore: summary.officialScore,
         statusLabel: summary.statusLabel,
+        footerCaption:
+          submittedCount > 0
+            ? `Final Avg (${submittedCount} ${submittedCount === 1 ? 'Judge' : 'Judges'})`
+            : summary.draftRecords.length > 0
+            ? `${summary.draftRecords.length} Draft Saved`
+            : 'Open Multi-Judge Pool',
         judgeBadges,
+        liveEvaluators,
+        allLiveCount: liveEvaluators.length,
+        isCollision,
       };
     });
-  }, [teams, isAdmin, matchedJudge, evaluations, eventState, activeJudges, partitions]);
+  }, [visibleTeams, isAdmin, matchedJudge, activeJudges, evaluations, judges, livePresenceByTeam]);
+
+  const adminStats = useMemo(() => {
+    const eligible = teamViewRows.filter((r) => isTeamEligible(r.team));
+    const evaluated = eligible.filter((r) => r.summary.submittedRecords.length >= 1).length;
+    const totalSubmissions = eligible.reduce(
+      (acc, r) => acc + r.summary.submittedRecords.length,
+      0
+    );
+    const collisionCount = teamViewRows.filter((r) => r.isCollision).length;
+    return {
+      eligibleCount: eligible.length,
+      evaluated,
+      totalSubmissions,
+      collisionCount,
+    };
+  }, [teamViewRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -233,9 +287,7 @@ export function TeamsView() {
         statusFilter === 'all' ||
         statusLabel === statusFilter ||
         team.registrationStatus === statusFilter;
-      const matchesPartition =
-        partitionFilter === 'all' || team.partitionId === partitionFilter;
-      return matchesQuery && matchesStatus && matchesPartition;
+      return matchesQuery && matchesStatus;
     });
 
     return [...list].sort((a, b) => {
@@ -245,7 +297,7 @@ export function TeamsView() {
       if (sortBy === 'asc') return scoreA - scoreB;
       return compareTeamIds(a.team.id, b.team.id);
     });
-  }, [teamViewRows, search, statusFilter, partitionFilter, sortBy]);
+  }, [teamViewRows, search, statusFilter, sortBy]);
 
   const openRegisterModal = () => {
     setEditingTeam(null);
@@ -380,6 +432,44 @@ export function TeamsView() {
     }
   };
 
+  if (!isAdmin && eventState.round1Status !== 'in_progress') {
+    const isCompleted = eventState.round1Status === 'completed';
+    return (
+      <main className="flex-1 px-4 sm:px-6 lg:px-8 py-8 max-w-4xl w-full flex flex-col gap-4">
+        <section className="apple-card rounded-[20px] p-8 text-center flex flex-col items-center gap-3">
+          <h1 className="text-[22px] font-semibold text-on-surface">
+            {isCompleted
+              ? 'Round 1 Completed — Admin Shortlisting in Progress'
+              : 'Round 1 Has Not Started Yet'}
+          </h1>
+          <p className="text-[14px] text-text-secondary max-w-md">
+            {isCompleted
+              ? 'Round 1 is locked and teams are hidden from the Judge portal while the Admin discusses scores and selects teams for Round 2.'
+              : 'Round 1 teams will appear here once the Admin starts Round 1.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-2">
+            <button
+              type="button"
+              onClick={() => navigate('overview')}
+              className="apple-btn-primary min-h-10 px-4 rounded-[11px] text-[13.5px] font-semibold"
+            >
+              Go to Overview
+            </button>
+            {eventState.round2Status === 'in_progress' && (
+              <button
+                type="button"
+                onClick={() => navigate('agentxec')}
+                className="apple-btn-secondary min-h-10 px-4 rounded-[11px] text-[13.5px] font-medium"
+              >
+                Open Round 2 AGENTXEC
+              </button>
+            )}
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-9 max-w-6xl w-full flex flex-col gap-5 lg:gap-6">
@@ -387,12 +477,12 @@ export function TeamsView() {
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-1">
             <h1 className="text-[26px] lg:text-[32px] leading-[32px] lg:leading-[38px] tracking-[-0.025em] font-semibold text-on-surface">
-              {isAdmin ? 'Teams & Chit Allocation' : 'Assigned Teams'}
+              {isAdmin ? 'Teams & Chit Allocation' : 'Round 1 Teams'}
             </h1>
             <p className="text-[14px] lg:text-[15px] text-text-secondary">
               {isAdmin
-                ? 'Register teams (AG-01+), edit 1–3 students, assign drawn problem codes (AP-01+), and inspect Round 1 scores.'
-                : 'Select a team assigned to you to score or update your Round 1 evaluation.'}
+                ? 'Register teams (AG-01+), assign problem codes (AP-01+), monitor judge collisions, and inspect averaged Round 1 marks.'
+                : 'Select any team to score Round 1. Badges show teams already evaluated by other judges or currently being scored live.'}
             </p>
           </div>
 
@@ -407,6 +497,57 @@ export function TeamsView() {
             </button>
           )}
         </section>
+
+        {/* Admin Live Summary Strip */}
+        {isAdmin && (
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <article className="apple-card rounded-[16px] p-3.5">
+              <p className="text-[11.5px] font-medium text-text-secondary">
+                Eligible Teams
+              </p>
+              <p className="text-[22px] font-semibold text-on-surface tabular-nums mt-0.5">
+                {adminStats.eligibleCount}
+              </p>
+            </article>
+            <article className="apple-card rounded-[16px] p-3.5">
+              <p className="text-[11.5px] font-medium text-text-secondary">
+                Teams Evaluated
+              </p>
+              <p className="text-[22px] font-semibold text-success tabular-nums mt-0.5">
+                {adminStats.evaluated}{' '}
+                <span className="text-[13px] font-normal text-text-secondary">
+                  / {adminStats.eligibleCount}
+                </span>
+              </p>
+            </article>
+            <article className="apple-card rounded-[16px] p-3.5">
+              <p className="text-[11.5px] font-medium text-text-secondary">
+                Total Judge Marks
+              </p>
+              <p className="text-[22px] font-semibold text-[#64D2FF] tabular-nums mt-0.5">
+                {adminStats.totalSubmissions}
+              </p>
+            </article>
+            <article
+              className={`apple-card rounded-[16px] p-3.5 ${
+                adminStats.collisionCount > 0 ? 'border-warning/40 bg-warning/5' : ''
+              }`}
+            >
+              <p className="text-[11.5px] font-medium text-text-secondary">
+                Live Judge Collisions
+              </p>
+              <p
+                className={`text-[22px] font-semibold tabular-nums mt-0.5 ${
+                  adminStats.collisionCount > 0 ? 'text-warning' : 'text-on-surface'
+                }`}
+              >
+                {adminStats.collisionCount > 0
+                  ? `${adminStats.collisionCount} Active`
+                  : '0 Active'}
+              </p>
+            </article>
+          </section>
+        )}
 
         {/* Filter & View Toolbar */}
         <section
@@ -439,7 +580,6 @@ export function TeamsView() {
                 >
                   <option value="all" className="bg-[#1C1C1E]">All Statuses</option>
                   <option value="Evaluated" className="bg-[#1C1C1E]">Evaluated</option>
-                  <option value="Partial" className="bg-[#1C1C1E]">Partial</option>
                   <option value="Draft" className="bg-[#1C1C1E]">Draft</option>
                   <option value="Pending" className="bg-[#1C1C1E]">Pending</option>
                   {isAdmin && (
@@ -453,26 +593,7 @@ export function TeamsView() {
                 <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
-              {isAdmin && eventState.partitionMode === 'enabled' && (
-                <div className="relative">
-                  <select
-                    value={partitionFilter}
-                    onChange={(e) => setPartitionFilter(e.target.value)}
-                    aria-label="Filter by partition"
-                    className="appearance-none w-full min-h-10 pl-3 pr-8 rounded-[10px] bg-white/[0.07] text-on-surface border border-white/[0.08] text-[12.5px] font-medium focus:border-[#0A84FF] focus:outline-none cursor-pointer"
-                  >
-                    <option value="all" className="bg-[#1C1C1E]">All Partitions</option>
-                    {partitions.slice(0, eventState.partitionCount).map((p) => (
-                      <option key={p.id} value={p.id} className="bg-[#1C1C1E]">
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#98989D] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              )}
-
-              <div className="relative col-span-2 sm:col-span-1">
+              <div className="relative">
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as 'id' | 'desc' | 'asc')}
@@ -524,13 +645,13 @@ export function TeamsView() {
         {filteredRows.length === 0 ? (
           <section className="apple-card rounded-[20px] p-10 flex flex-col items-center justify-center text-center gap-3">
             <p className="text-[17px] font-semibold text-on-surface">
-              {teams.length === 0 ? 'No Teams Available' : 'No Matching Teams'}
+              {visibleTeams.length === 0 ? 'No Teams Available' : 'No Matching Teams'}
             </p>
             <p className="text-[14px] text-text-secondary max-w-md">
-              {teams.length === 0
+              {visibleTeams.length === 0
                 ? isAdmin
                   ? 'Register your first team using the Register Team button above.'
-                  : 'No teams are currently assigned to your judge profile.'
+                  : 'Eligible teams will appear here once registered.'
                 : 'Try adjusting your search query or filters.'}
             </p>
           </section>
@@ -543,141 +664,102 @@ export function TeamsView() {
                 : 'grid grid-cols-1 gap-2'
             }
           >
-            {filteredRows.map(({ team, displayScore, statusLabel, judgeBadges }) => {
-              const pInfo = partitionMap.get(team.partitionId);
-              const isEvaluated = statusLabel === 'Evaluated';
-              const isDraft = statusLabel === 'Draft';
-              const isPartial = statusLabel === 'Partial';
+            {filteredRows.map(
+              ({
+                team,
+                displayScore,
+                statusLabel,
+                footerCaption,
+                judgeBadges,
+                liveEvaluators,
+                isCollision,
+              }) => {
+                const isEvaluated = statusLabel === 'Evaluated';
+                const isDraft = statusLabel === 'Draft';
 
-              const statusColor = isEvaluated
-                ? 'text-success'
-                : isPartial
-                ? 'text-[#64D2FF]'
-                : isDraft
-                ? 'text-[#0A84FF]'
-                : 'text-warning';
+                const statusColor = isEvaluated
+                  ? 'text-success'
+                  : isDraft
+                  ? 'text-[#0A84FF]'
+                  : 'text-warning';
 
-              if (viewMode === 'list') {
-                return (
-                  <div
-                    key={team.id}
-                    className="apple-card rounded-[14px] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-[#2C2C2E]/85 transition-all"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => navigate('evaluate-r1', team.id)}
-                      className="flex items-center gap-4 min-w-[240px] text-left flex-1"
+                const liveLabel =
+                  liveEvaluators.length > 0
+                    ? isCollision
+                      ? `Collision · ${liveEvaluators.map((l) => l.shortName).join(' & ')} live`
+                      : `${liveEvaluators.map((l) => l.shortName).join(', ')} evaluating now`
+                    : null;
+
+                if (viewMode === 'list') {
+                  return (
+                    <div
+                      key={team.id}
+                      className={`apple-card rounded-[14px] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-[#2C2C2E]/85 transition-all ${
+                        isCollision ? 'border-warning/40' : ''
+                      }`}
                     >
-                      <span className="font-mono text-[13px] font-medium text-[#0A84FF] w-14">
-                        {team.id}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[15.5px] font-medium text-on-surface tracking-[-0.01em] truncate">
-                          {team.name}
-                        </p>
-                        {team.collegeName && (
-                          <p className="text-[12px] text-[#8E8E93] truncate">
-                            {team.collegeName}
-                          </p>
-                        )}
-                        <div className="mt-1">{reviewBadges(team)}</div>
-                        <p className="text-[13px] text-text-secondary truncate">
-                          {team.departmentName ? `${team.departmentName} · ` : ''}
-                          {team.members.join(', ')}
-                        </p>
-                      </div>
-                    </button>
-                    <div className="flex flex-wrap items-center gap-4">
-                      {reviewActions(team)}
-                      <span className="font-mono text-[12px] text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
-                        {team.problemCode || 'No Chit'}
-                      </span>
-                      {isAdmin && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openChitModal(team)}
-                            className="p-1.5 rounded-[8px] text-text-secondary hover:text-[#64D2FF] hover:bg-white/[0.08]"
-                            title="Assign problem chit"
-                          >
-                            <Tag className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(team)}
-                            className="p-1.5 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
-                            title="Edit team"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTeamToDelete(team)}
-                            className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
-                            title="Delete team"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                      <span
-                        className={`text-[12.5px] font-semibold w-24 text-right ${statusColor}`}
-                      >
-                        {statusLabel}
-                      </span>
                       <button
                         type="button"
                         onClick={() => navigate('evaluate-r1', team.id)}
-                        className="text-[18px] font-semibold text-on-surface tabular-nums w-24 text-right"
+                        className="flex items-center gap-4 min-w-[240px] text-left flex-1"
                       >
-                        {displayScore === null ? '—' : formatScore(displayScore)}{' '}
-                        <span className="text-[13px] text-text-secondary font-normal">
-                          / 50
+                        <span className="font-mono text-[13px] font-medium text-[#0A84FF] w-14">
+                          {team.id}
                         </span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <article
-                  key={team.id}
-                  className="apple-card rounded-[18px] p-5 flex flex-col justify-between gap-4 hover:bg-[#2C2C2E]/80 hover:border-white/[0.16] transition-all h-full"
-                >
-                  <div className="flex flex-col gap-2 w-full">
-                    <header className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigate('evaluate-r1', team.id)}
-                        className="text-left"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[12.5px] font-medium text-[#0A84FF]">
-                            {team.id}
-                          </span>
-                          {team.registrationStatus !== 'Registered' && (
-                            <span className="text-[11px] font-medium text-text-secondary">
-                              · {team.registrationStatus}
-                            </span>
+                        <div className="min-w-0">
+                          <p className="text-[15.5px] font-medium text-on-surface tracking-[-0.01em] truncate">
+                            {team.name}
+                          </p>
+                          {team.collegeName && (
+                            <p className="text-[12px] text-[#8E8E93] truncate">
+                              {team.collegeName}
+                            </p>
                           )}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {reviewBadges(team)}
+                            {liveLabel && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-semibold ${
+                                  isCollision
+                                    ? 'border-warning/40 bg-warning/15 text-warning'
+                                    : 'border-[#64D2FF]/40 bg-[#64D2FF]/15 text-[#64D2FF]'
+                                }`}
+                              >
+                                <Radio className="w-2.5 h-2.5 animate-pulse" />
+                                {liveLabel}
+                              </span>
+                            )}
+                            {judgeBadges.map((jb) => (
+                              <span
+                                key={jb.judgeId}
+                                className="rounded-[6px] border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-text-secondary tabular-nums"
+                              >
+                                {!isAdmin ? 'Already Evaluated · ' : ''}
+                                {jb.shortName}:{' '}
+                                <span className="text-on-surface">
+                                  {formatScore(jb.score)}
+                                </span>
+                                {jb.status === 'Draft' ? ' (Draft)' : ''}
+                              </span>
+                            ))}
+                          </div>
+                          <p className="text-[13px] text-text-secondary truncate mt-1">
+                            {team.departmentName ? `${team.departmentName} · ` : ''}
+                            {team.members.join(', ')}
+                          </p>
                         </div>
-                        <h2 className="text-[17px] leading-[22px] tracking-[-0.015em] font-semibold text-on-surface mt-0.5 hover:text-[#64D2FF] transition-colors">
-                          {team.name}
-                        </h2>
                       </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-mono text-[11.5px] font-medium text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
+                      <div className="flex flex-wrap items-center gap-4">
+                        {reviewActions(team)}
+                        <span className="font-mono text-[12px] text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
                           {team.problemCode || 'No Chit'}
                         </span>
                         {isAdmin && (
-                          <>
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => openChitModal(team)}
                               className="p-1.5 rounded-[8px] text-text-secondary hover:text-[#64D2FF] hover:bg-white/[0.08]"
-                              aria-label={`Assign problem chit for ${team.id}`}
                               title="Assign problem chit"
                             >
                               <Tag className="w-3.5 h-3.5" />
@@ -686,7 +768,6 @@ export function TeamsView() {
                               type="button"
                               onClick={() => openEditModal(team)}
                               className="p-1.5 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
-                              aria-label={`Edit ${team.id}`}
                               title="Edit team"
                             >
                               <Pencil className="w-3.5 h-3.5" />
@@ -695,77 +776,178 @@ export function TeamsView() {
                               type="button"
                               onClick={() => setTeamToDelete(team)}
                               className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
-                              aria-label={`Delete ${team.id}`}
                               title="Delete team"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </>
+                          </div>
                         )}
-                      </div>
-                    </header>
-
-                    {team.collegeName && (
-                      <p className="text-[12.5px] font-medium text-[#98989D] truncate">
-                        {team.collegeName}
-                        {team.departmentName ? ` · ${team.departmentName}` : ''}
-                      </p>
-                    )}
-                    <div>{reviewBadges(team)}</div>
-                    {reviewActions(team)}
-
-                    <p className="text-[13.5px] text-text-secondary leading-snug">
-                      {team.members.join(', ')}
-                    </p>
-
-                    {isAdmin && judgeBadges.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {judgeBadges.map((jb) => (
-                          <span
-                            key={jb.judgeId}
-                            className="text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/[0.07] text-text-secondary tabular-nums"
-                          >
-                            {jb.shortName}:{' '}
-                            <span className="text-on-surface">
-                              {jb.score === null ? 'Pending' : `${formatScore(jb.score)}`}
-                            </span>
+                        <span
+                          className={`text-[12.5px] font-semibold w-24 text-right ${statusColor}`}
+                        >
+                          {statusLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate('evaluate-r1', team.id)}
+                          className="text-[18px] font-semibold text-on-surface tabular-nums w-24 text-right"
+                        >
+                          {displayScore === null ? '—' : formatScore(displayScore)}{' '}
+                          <span className="text-[13px] text-text-secondary font-normal">
+                            / 50
                           </span>
-                        ))}
+                        </button>
                       </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => navigate('evaluate-r1', team.id)}
-                    className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 w-full text-left"
-                  >
-                    <div className="flex flex-col">
-                      <span className="text-[11px] font-medium text-text-secondary">
-                        {eventState.partitionMode === 'enabled'
-                          ? `${pInfo?.name ?? 'Partition 1'} · ${pInfo?.judgeShort ?? 'Unassigned'}`
-                          : 'Unified Evaluation'}
-                      </span>
-                      <span
-                        className={`text-[12.5px] font-semibold mt-0.5 ${statusColor}`}
-                      >
-                        {statusLabel}
-                      </span>
                     </div>
-                    <span
-                      className={`text-[20px] font-semibold tabular-nums tracking-[-0.015em] ${
-                        displayScore === null ? 'text-text-secondary' : 'text-on-surface'
-                      }`}
+                  );
+                }
+
+                return (
+                  <article
+                    key={team.id}
+                    className={`apple-card rounded-[18px] p-5 flex flex-col justify-between gap-4 hover:bg-[#2C2C2E]/80 hover:border-white/[0.16] transition-all h-full ${
+                      isCollision ? 'border-warning/40' : ''
+                    }`}
+                  >
+                    <div className="flex flex-col gap-2 w-full">
+                      <header className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate('evaluate-r1', team.id)}
+                          className="text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[12.5px] font-medium text-[#0A84FF]">
+                              {team.id}
+                            </span>
+                            {team.registrationStatus !== 'Registered' && (
+                              <span className="text-[11px] font-medium text-text-secondary">
+                                · {team.registrationStatus}
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="text-[17px] leading-[22px] tracking-[-0.015em] font-semibold text-on-surface mt-0.5 hover:text-[#64D2FF] transition-colors">
+                            {team.name}
+                          </h2>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono text-[11.5px] font-medium text-text-secondary bg-white/[0.06] px-2 py-0.5 rounded-[6px] border border-white/[0.08]">
+                            {team.problemCode || 'No Chit'}
+                          </span>
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openChitModal(team)}
+                                className="p-1.5 rounded-[8px] text-text-secondary hover:text-[#64D2FF] hover:bg-white/[0.08]"
+                                aria-label={`Assign problem chit for ${team.id}`}
+                                title="Assign problem chit"
+                              >
+                                <Tag className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(team)}
+                                className="p-1.5 rounded-[8px] text-text-secondary hover:text-on-surface hover:bg-white/[0.08]"
+                                aria-label={`Edit ${team.id}`}
+                                title="Edit team"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTeamToDelete(team)}
+                                className="p-1.5 rounded-[8px] text-text-secondary hover:text-danger hover:bg-danger/10"
+                                aria-label={`Delete ${team.id}`}
+                                title="Delete team"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </header>
+
+                      {team.collegeName && (
+                        <p className="text-[12.5px] font-medium text-[#98989D] truncate">
+                          {team.collegeName}
+                          {team.departmentName ? ` · ${team.departmentName}` : ''}
+                        </p>
+                      )}
+                      <div>{reviewBadges(team)}</div>
+                      {reviewActions(team)}
+
+                      <p className="text-[13.5px] text-text-secondary leading-snug">
+                        {team.members.join(', ')}
+                      </p>
+
+                      {liveLabel && (
+                        <div
+                          className={`inline-flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-[8px] border text-[11px] font-semibold ${
+                            isCollision
+                              ? 'border-warning/40 bg-warning/15 text-warning'
+                              : 'border-[#64D2FF]/35 bg-[#64D2FF]/10 text-[#64D2FF]'
+                          }`}
+                        >
+                          <Radio className="w-3 h-3 animate-pulse shrink-0" />
+                          <span>{liveLabel}</span>
+                        </div>
+                      )}
+
+                      {judgeBadges.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {judgeBadges.map((jb) => (
+                            <span
+                              key={jb.judgeId}
+                              className={`text-[11px] font-medium px-2 py-0.5 rounded-[6px] border tabular-nums ${
+                                jb.status === 'Submitted'
+                                  ? 'bg-success/10 border-success/25 text-success'
+                                  : 'bg-[#0A84FF]/10 border-[#0A84FF]/25 text-[#64D2FF]'
+                              }`}
+                            >
+                              {!isAdmin ? 'Already Evaluated · ' : ''}
+                              {jb.shortName}:{' '}
+                              <span className="text-on-surface font-semibold">
+                                {formatScore(jb.score)}
+                              </span>
+                              {jb.status === 'Draft' ? ' (Draft)' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => navigate('evaluate-r1', team.id)}
+                      className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 w-full text-left"
                     >
-                      {displayScore === null ? '—' : formatScore(displayScore)}{' '}
-                      <span className="text-[13.5px] text-text-secondary font-normal">
-                        / 50
+                      <div className="flex flex-col">
+                        <span className="text-[11px] font-medium text-text-secondary">
+                          {footerCaption}
+                        </span>
+                        <span
+                          className={`text-[12.5px] font-semibold mt-0.5 ${statusColor}`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[20px] font-semibold tabular-nums tracking-[-0.015em] ${
+                          displayScore === null ? 'text-text-secondary' : 'text-on-surface'
+                        }`}
+                      >
+                        {displayScore === null ? '—' : formatScore(displayScore)}{' '}
+                        <span className="text-[13.5px] text-text-secondary font-normal">
+                          / 50
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                </article>
-              );
-            })}
+                    </button>
+                  </article>
+                );
+              }
+            )}
           </section>
         )}
       </main>

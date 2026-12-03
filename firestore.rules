@@ -74,7 +74,8 @@ service cloud.firestore {
           'venue', 'eventStartIso', 'eventEndIso', 'round1Status', 'round2Status',
           'finalResultsPublished', 'publishedStandings', 'updatedAt',
           'round1DurationMinutes', 'round2DurationMinutes', 'round1EndsAtIso',
-          'round2EndsAtIso', 'activeRoundCountdownEndsAtIso', 'activeCountdownLabel'
+          'round2EndsAtIso', 'activeRoundCountdownEndsAtIso', 'activeCountdownLabel',
+          'adminSessionActive', 'adminLastHeartbeatAtIso', 'adminSessionId'
         ])
         && data.eventTitle is string && data.eventTitle.size() >= 1 && data.eventTitle.size() <= 120
         && data.eventSubtitle is string && data.eventSubtitle.size() <= 240
@@ -94,29 +95,34 @@ service cloud.firestore {
         && (!('round2EndsAtIso' in data) || (data.round2EndsAtIso is string && data.round2EndsAtIso.size() <= 64))
         && (!('activeRoundCountdownEndsAtIso' in data) || (data.activeRoundCountdownEndsAtIso is string && data.activeRoundCountdownEndsAtIso.size() <= 64))
         && (!('activeCountdownLabel' in data) || (data.activeCountdownLabel is string && data.activeCountdownLabel.size() <= 64))
+        && (!('adminSessionActive' in data) || data.adminSessionActive is bool)
+        && (!('adminLastHeartbeatAtIso' in data) || (data.adminLastHeartbeatAtIso is string && data.adminLastHeartbeatAtIso.size() <= 64))
+        && (!('adminSessionId' in data) || (data.adminSessionId is string && data.adminSessionId.size() <= 64))
         && data.updatedAt is timestamp;
     }
 
     function isValidEventState(data) {
       return data.keys().hasAll([
           'round1Status', 'round2Status', 'finalResultsPublished',
-          'partitionMode', 'partitionCount', 'shortlistConfirmed',
-          'round2ScoringMode', 'round2ExceptionJudgeId', 'activeJudgeEmails', 'updatedAt'
+          'shortlistConfirmed', 'round2ScoringMode', 'round2ExceptionJudgeId',
+          'activeJudgeEmails', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'round1Status', 'round2Status', 'finalResultsPublished',
           'partitionMode', 'partitionCount', 'shortlistConfirmed',
-          'round2ScoringMode', 'round2ExceptionJudgeId', 'activeJudgeEmails', 'updatedAt'
+          'round2ScoringMode', 'round2ExceptionJudgeId', 'activeJudgeEmails',
+          'manualFinalOrder', 'updatedAt'
         ])
         && data.round1Status in ['not_started', 'in_progress', 'completed']
         && data.round2Status in ['not_started', 'in_progress', 'completed']
         && data.finalResultsPublished is bool
-        && data.partitionMode in ['enabled', 'disabled']
-        && data.partitionCount is int && data.partitionCount >= 1 && data.partitionCount <= 2
+        && (!('partitionMode' in data) || data.partitionMode in ['enabled', 'disabled'])
+        && (!('partitionCount' in data) || (data.partitionCount is int && data.partitionCount >= 1 && data.partitionCount <= 3))
         && data.shortlistConfirmed is bool
         && data.round2ScoringMode in ['normal_two_judge', 'single_judge_exception']
         && data.round2ExceptionJudgeId is string && data.round2ExceptionJudgeId.size() <= 16
-        && data.activeJudgeEmails is list && data.activeJudgeEmails.size() <= 2
+        && data.activeJudgeEmails is list && data.activeJudgeEmails.size() <= 3
+        && (!('manualFinalOrder' in data) || (data.manualFinalOrder is list && data.manualFinalOrder.size() <= 100))
         && data.updatedAt is timestamp;
     }
 
@@ -141,7 +147,7 @@ service cloud.firestore {
     function isValidTeam(data) {
       return data.keys().hasAll([
           'id', 'name', 'members', 'registrationStatus', 'problemCode',
-          'partitionId', 'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
+          'shortlisted', 'assignedJudgeEmails', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'name', 'collegeName', 'departmentName', 'collegeDepartmentKey',
@@ -158,9 +164,9 @@ service cloud.firestore {
         && data.members is list && data.members.size() >= 1 && data.members.size() <= 3 && data.members[0] is string
         && data.registrationStatus in ['Registered', 'Checked In', 'Withdrawn']
         && data.problemCode is string && data.problemCode.size() <= 24
-        && data.partitionId is string && data.partitionId.size() <= 16
+        && (!('partitionId' in data) || (data.partitionId is string && data.partitionId.size() <= 16))
         && data.shortlisted is bool
-        && data.assignedJudgeEmails is list && data.assignedJudgeEmails.size() <= 2
+        && data.assignedJudgeEmails is list && data.assignedJudgeEmails.size() <= 3
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -180,7 +186,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 2000
         && data.assignedTeamId is string && data.assignedTeamId.size() <= 24
         && (!('assignedTeamIds' in data) || (data.assignedTeamIds is list && data.assignedTeamIds.size() <= 500))
-        && data.allowedJudgeEmails is list && data.allowedJudgeEmails.size() <= 2
+        && data.allowedJudgeEmails is list && data.allowedJudgeEmails.size() <= 3
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -206,7 +212,7 @@ service cloud.firestore {
     function isValidJudge(data) {
       return data.keys().hasAll(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'updatedAt'])
         && data.keys().hasOnly(['id', 'name', 'shortName', 'role', 'username', 'email', 'uid', 'active', 'createdBy', 'updatedAt'])
-        && data.id in ['j1', 'j2']
+        && data.id in ['j1', 'j2', 'j3']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40
         && data.role is string && data.role.size() <= 100
@@ -218,14 +224,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidPartition(data) {
-      return data.keys().hasAll(['id', 'name', 'judgeId', 'judgeEmail', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'judgeId', 'judgeEmail', 'updatedAt'])
-        && data.id in ['p1', 'p2']
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
-        && data.judgeId is string && data.judgeId.size() <= 16
-        && data.judgeEmail is string && data.judgeEmail.size() <= 200
+    function isValidJudgePresence(data) {
+      return data.keys().hasAll([
+          'judgeId', 'judgeName', 'shortName', 'judgeEmail',
+          'activeTeamId', 'round', 'active', 'viewerEmails', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'judgeId', 'judgeName', 'shortName', 'judgeEmail',
+          'activeTeamId', 'round', 'active', 'viewerEmails', 'updatedAt'
+        ])
+        && data.judgeId in ['j1', 'j2', 'j3']
+        && data.judgeName is string && data.judgeName.size() >= 1 && data.judgeName.size() <= 100
+        && data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40
+        && data.judgeEmail is string && data.judgeEmail.size() >= 3 && data.judgeEmail.size() <= 200
+        && data.activeTeamId is string && data.activeTeamId.size() <= 24
+        && data.round in ['round1', 'round2', '']
+        && data.active is bool
+        && data.viewerEmails is list && data.viewerEmails.size() <= 3
         && data.updatedAt is timestamp;
+    }
+
+    function isJudgeSeatActive(judgeId) {
+      let judgeDoc = get(/databases/$(database)/documents/judges/$(judgeId)).data;
+      return judgeDoc.email == userEmail()
+        && (!('uid' in judgeDoc) || judgeDoc.uid == '' || judgeDoc.uid == request.auth.uid)
+        && judgeDoc.active == true;
     }
 
     function isValidRound1ScoresMap(scores) {
@@ -259,16 +282,19 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'round', 'teamId', 'judgeId', 'judgeEmail',
+          'judgeShortName', 'viewerJudgeEmails',
           'status', 'scores', 'total', 'recommendation', 'remarks',
           'createdAt', 'updatedAt', 'submittedAt'
         ])
         && isValidId(data.id)
         && data.round in ['round1', 'round2']
         && data.teamId is string && data.teamId.matches('^AG-[0-9]{2,4}$')
-        && data.judgeId in ['j1', 'j2']
+        && data.judgeId in ['j1', 'j2', 'j3']
         && ((data.round == 'round1' && data.id == 'r1_' + data.teamId + '_' + data.judgeId)
           || (data.round == 'round2' && data.id == 'r2_' + data.teamId + '_' + data.judgeId))
         && data.judgeEmail is string && data.judgeEmail.size() >= 3 && data.judgeEmail.size() <= 200
+        && (!('judgeShortName' in data) || (data.judgeShortName is string && data.judgeShortName.size() <= 40))
+        && (!('viewerJudgeEmails' in data) || (data.viewerJudgeEmails is list && data.viewerJudgeEmails.size() <= 3))
         && data.status in ['Draft', 'Submitted']
         && ((data.round == 'round1' && isValidRound1ScoresMap(data.scores))
           || (data.round == 'round2' && isValidRound2ScoresMap(data.scores)))
@@ -294,7 +320,8 @@ service cloud.firestore {
             && stateDoc.round1Status == 'in_progress'
             && userEmail() in teamDoc.assignedJudgeEmails)
           || (data.round == 'round2'
-            && stateDoc.round2Status == 'in_progress'
+            && (stateDoc.round2Status == 'in_progress'
+              || (stateDoc.shortlistConfirmed == true && stateDoc.round2Status != 'completed'))
             && teamDoc.shortlisted == true
             && userEmail() in stateDoc.activeJudgeEmails
             && (stateDoc.round2ScoringMode == 'normal_two_judge' || stateDoc.round2ExceptionJudgeId == data.judgeId))
@@ -408,17 +435,31 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /judgePresence/{judgeId} {
+      allow get: if isValidId(judgeId) && (isAdmin() || (resource != null && isJudgeUser() && (existing().judgeEmail == userEmail() || userEmail() in existing().viewerEmails)));
+      allow list: if isAdmin() || (isJudgeUser() && (resource.data.judgeEmail == userEmail() || userEmail() in resource.data.viewerEmails));
+      allow create: if isValidId(judgeId)
+        && isValidJudgePresence(incoming())
+        && incoming().judgeId == judgeId
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isJudgeUser() && incoming().judgeEmail == userEmail() && isJudgeSeatActive(judgeId)));
+      allow update: if isValidId(judgeId)
+        && isValidJudgePresence(incoming())
+        && incoming().judgeId == existing().judgeId
+        && incoming().judgeEmail == existing().judgeEmail
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isJudgeUser() && incoming().judgeEmail == userEmail() && isJudgeSeatActive(judgeId)));
+      allow delete: if isValidId(judgeId) && isAdmin();
+    }
+
     match /partitions/{partitionId} {
-      allow get: if isValidId(partitionId) && (isAdmin() || (resource != null && isJudgeUser() && existing().judgeEmail == userEmail()));
-      allow list: if isAdmin() || (isJudgeUser() && resource.data.judgeEmail == userEmail());
-      allow create: if isValidId(partitionId) && isAdmin() && isValidPartition(incoming()) && incoming().id == partitionId && incoming().updatedAt == request.time;
-      allow update: if isValidId(partitionId) && isAdmin() && isValidPartition(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
-      allow delete: if isValidId(partitionId) && isAdmin();
+      allow read, delete: if isValidId(partitionId) && isAdmin();
+      allow create, update: if false;
     }
 
     match /evaluations/{evalId} {
-      allow get: if isValidId(evalId) && (isAdmin() || (resource != null && isJudgeUser() && existing().judgeEmail == userEmail()));
-      allow list: if isAdmin() || (isJudgeUser() && resource.data.judgeEmail == userEmail());
+      allow get: if isValidId(evalId) && (isAdmin() || (resource != null && isJudgeUser() && (existing().judgeEmail == userEmail() || (existing().round in ['round1', 'round2'] && 'viewerJudgeEmails' in existing() && userEmail() in existing().viewerJudgeEmails))));
+      allow list: if isAdmin() || (isJudgeUser() && (resource.data.judgeEmail == userEmail() || (resource.data.round in ['round1', 'round2'] && 'viewerJudgeEmails' in resource.data && userEmail() in resource.data.viewerJudgeEmails)));
       allow create: if isValidId(evalId)
         && isJudgeUser()
         && isValidEvaluation(incoming())
@@ -427,7 +468,6 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isJudgePermittedToEvaluate(incoming());
       allow update: if isValidId(evalId)
-        && isJudgeUser()
         && isValidEvaluation(incoming())
         && incoming().id == existing().id
         && incoming().round == existing().round
@@ -436,10 +476,17 @@ service cloud.firestore {
         && incoming().judgeEmail == existing().judgeEmail
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'scores', 'total', 'recommendation', 'remarks', 'updatedAt', 'submittedAt'
-        ])
-        && isJudgePermittedToEvaluate(incoming());
+        && (
+          (isJudgeUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'scores', 'total', 'recommendation', 'remarks', 'judgeShortName', 'viewerJudgeEmails', 'updatedAt', 'submittedAt'
+            ])
+            && isJudgePermittedToEvaluate(incoming()))
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewerJudgeEmails', 'judgeShortName', 'updatedAt'
+            ]))
+        );
       // Admin-only cleanup: required when a team is deleted or a round is reset.
       allow delete: if isAdmin();
     }

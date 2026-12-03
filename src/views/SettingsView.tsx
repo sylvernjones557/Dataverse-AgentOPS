@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { AppleModal } from '../components/AppleModal';
 import { useEvaluation } from '../context/EvaluationContext';
-import { Judge, ProblemStatement } from '../types/evaluation';
+import { JUDGE_IDS, Judge, JudgeId, ProblemStatement } from '../types/evaluation';
 
 export function SettingsView() {
   const {
@@ -70,24 +70,28 @@ export function SettingsView() {
   }, [publicConfig]);
 
   // Judge Editors
-  const [judgeDrafts, setJudgeDrafts] = useState<Record<'j1' | 'j2', Judge>>({
+  const [judgeDrafts, setJudgeDrafts] = useState<Record<JudgeId, Judge>>({
     j1: judges.find((j) => j.id === 'j1') ?? judges[0],
-    j2: judges.find((j) => j.id === 'j2') ?? judges[1],
+    j2: judges.find((j) => j.id === 'j2') ?? judges[1] ?? judges[0],
+    j3: judges.find((j) => j.id === 'j3') ?? judges[2] ?? judges[0],
   });
   const [judgePasswords, setJudgePasswords] = useState<
-    Record<'j1' | 'j2', { newPassword: string; previousPassword: string; show: boolean }>
+    Record<JudgeId, { newPassword: string; previousPassword: string; show: boolean }>
   >({
     j1: { newPassword: '', previousPassword: '', show: false },
     j2: { newPassword: '', previousPassword: '', show: false },
+    j3: { newPassword: '', previousPassword: '', show: false },
   });
-  const [savingJudgeId, setSavingJudgeId] = useState<'j1' | 'j2' | null>(null);
+  const [savingJudgeId, setSavingJudgeId] = useState<JudgeId | null>(null);
 
   useEffect(() => {
     const j1 = judges.find((j) => j.id === 'j1');
     const j2 = judges.find((j) => j.id === 'j2');
+    const j3 = judges.find((j) => j.id === 'j3');
     setJudgeDrafts((prev) => ({
       j1: j1 ?? prev.j1,
       j2: j2 ?? prev.j2,
+      j3: j3 ?? prev.j3,
     }));
   }, [judges]);
 
@@ -176,7 +180,7 @@ export function SettingsView() {
             Event &amp; Panel Settings
           </h1>
           <p className="text-[14px] lg:text-[15px] text-text-secondary">
-            Manage problem statements, 1–2 active judges, DATAVERSE public landing config, and immutable audit logs.
+            Manage problem statements, 1–3 active judges, DATAVERSE public landing config, and immutable audit logs.
           </p>
         </div>
 
@@ -333,8 +337,16 @@ export function SettingsView() {
       {/* Tab 2: Judges & Admins */}
       {tab === 'judges' && (
         <section className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {(['j1', 'j2'] as const).map((jid, idx) => {
+          <div className="apple-card rounded-[16px] px-4 py-3 border border-[#64D2FF]/25 bg-[#64D2FF]/5 flex flex-col gap-1 text-[13px] text-text-secondary">
+            <p className="font-medium text-on-surface">
+              Dynamic Judge Portal Control &amp; Active Safeguard
+            </p>
+            <p>
+              Setting any Judge seat to <span className="text-on-surface font-medium">Inactive</span> and saving immediately disables that judge&apos;s portal access and dynamically removes their columns from all Excel/PDF reports, printable views, and score averages. Judge login on all seats is also gated so Judges can only log in while an Event Admin is currently logged in on a device.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {JUDGE_IDS.map((jid, idx) => {
               const draft = judgeDrafts[jid];
               const pwdState = judgePasswords[jid];
               if (!draft) return null;
@@ -473,7 +485,7 @@ export function SettingsView() {
                               },
                             }))
                           }
-                          placeholder={jid === 'j1' ? 'judge1' : 'judge2'}
+                          placeholder={`judge${idx + 1}`}
                           className="min-h-10 px-3 rounded-[10px] bg-white/[0.07] border border-white/[0.09] font-mono text-[13.5px] text-on-surface placeholder:text-[#98989D] focus:border-[#0A84FF] focus:outline-none"
                         />
                       </label>
@@ -542,7 +554,7 @@ export function SettingsView() {
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <span className="text-[12px] text-text-secondary">
-                      Judge signs in with username <span className="font-mono text-on-surface">{draft.username || (jid === 'j1' ? 'judge1' : 'judge2')}</span>
+                      Judge signs in with username <span className="font-mono text-on-surface">{draft.username || `judge${idx + 1}`}</span>
                     </span>
                     <button
                       type="button"
@@ -554,7 +566,7 @@ export function SettingsView() {
                             name: draft.name,
                             shortName: draft.shortName,
                             role: draft.role,
-                            username: draft.username || (jid === 'j1' ? 'judge1' : 'judge2'),
+                            username: draft.username || `judge${idx + 1}`,
                             active: draft.active,
                             newPassword: pwdState.newPassword,
                             previousPassword: pwdState.previousPassword,
