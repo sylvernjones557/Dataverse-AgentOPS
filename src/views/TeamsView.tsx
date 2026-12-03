@@ -64,6 +64,10 @@ export function TeamsView() {
     registerTeam,
     updateTeamDetails,
     deleteTeam,
+    nextTeamId,
+    teamIdGaps,
+    canCompactTeamIds,
+    resequenceTeamIds,
     reviewTeamRegistration,
     assignProblemToTeam,
     createQrRegistrationSession,
@@ -177,9 +181,10 @@ export function TeamsView() {
       )
   );
 
-  // Delete confirmation
+  // Delete confirmation & ID compacting
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
   const [deletingTeam, setDeletingTeam] = useState(false);
+  const [compactingIds, setCompactingIds] = useState(false);
 
   // Chit Assignment Modal
   const [chitTeam, setChitTeam] = useState<Team | null>(null);
@@ -655,6 +660,15 @@ export function TeamsView() {
     }
   };
 
+  const handleCompactIds = async () => {
+    setCompactingIds(true);
+    try {
+      await resequenceTeamIds();
+    } finally {
+      setCompactingIds(false);
+    }
+  };
+
   const handleAssignChit = async () => {
     if (!chitTeam) return;
     setAssignError(null);
@@ -732,6 +746,12 @@ export function TeamsView() {
 
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-[11px] bg-white/[0.06] border border-white/[0.1] font-mono text-[12px] text-[#64D2FF] whitespace-nowrap"
+                title="Next Team ID that will be assigned (automatically fills deleted gaps first)"
+              >
+                Next ID: <strong className="text-white">{nextTeamId}</strong>
+              </span>
               <button
                 type="button"
                 onClick={openRegisterModal}
@@ -854,6 +874,43 @@ export function TeamsView() {
                   : '0 Active'}
               </p>
             </article>
+          </section>
+        )}
+
+        {/* Team ID Sequence Gap Banner */}
+        {isAdmin && teamIdGaps.length > 0 && (
+          <section
+            aria-label="Team ID sequence status"
+            className="apple-card rounded-[16px] px-4 py-3 border-[#FF9F0A]/35 bg-[#FF9F0A]/5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <p className="text-[13px] font-semibold text-on-surface">
+                Free Team ID Slot{teamIdGaps.length > 1 ? 's' : ''}:{' '}
+                <span className="font-mono text-[#FF9F0A]">
+                  {teamIdGaps.join(', ')}
+                </span>
+              </p>
+              <p className="text-[12px] text-text-secondary">
+                {canCompactTeamIds
+                  ? `The next team registered automatically reuses ${nextTeamId}, or you can renumber the existing list sequentially from AG-01.`
+                  : `Higher-numbered teams already have judge marks so their IDs stay fixed; the next team registered will automatically fill ${nextTeamId}.`}
+              </p>
+            </div>
+            {canCompactTeamIds && (
+              <button
+                type="button"
+                disabled={compactingIds}
+                onClick={() => void handleCompactIds()}
+                className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-[10px] text-[12.5px] font-semibold text-[#FF9F0A] border-[#FF9F0A]/40 hover:bg-[#FF9F0A]/15 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${compactingIds ? 'motion-safe:animate-spin' : ''}`}
+                />
+                <span>
+                  {compactingIds ? 'Renumbering…' : 'Renumber IDs (AG-01…)'}
+                </span>
+              </button>
+            )}
           </section>
         )}
 
@@ -1284,10 +1341,17 @@ export function TeamsView() {
         onClose={() => setTeamModalOpen(false)}
         maxWidthClass="max-w-xl"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[19px] font-semibold text-on-surface">
-            {editingTeam ? `Edit ${editingTeam.id}` : 'Register New Team'}
-          </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[19px] font-semibold text-on-surface">
+              {editingTeam ? `Edit ${editingTeam.id}` : 'Register New Team'}
+            </h2>
+            {!editingTeam && (
+              <span className="font-mono text-[11.5px] font-semibold text-[#64D2FF] bg-[#0A84FF]/12 border border-[#0A84FF]/30 px-2 py-0.5 rounded-[7px]">
+                Assigns {nextTeamId}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setTeamModalOpen(false)}
@@ -1740,7 +1804,10 @@ export function TeamsView() {
                 QR Code Registration
               </h2>
               <p className="text-[12px] text-text-secondary">
-                Single-use on-spot team intake link
+                Single-use on-spot intake · Next slot:{' '}
+                <span className="font-mono font-semibold text-[#64D2FF]">
+                  {nextTeamId}
+                </span>
               </p>
             </div>
           </div>

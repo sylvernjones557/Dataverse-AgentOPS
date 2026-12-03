@@ -87,7 +87,11 @@ import {
 } from '../utils/teamContacts';
 import {
   compareTeamIds,
+  formatTeamId,
+  getLowestAvailableTeamNumber,
+  getMissingTeamIds,
   getTeamInitials,
+  getUsedTeamNumbers,
   isAdminCurrentlyOnline,
   sortFinalistsWithManualOrder,
   sumRound1,
@@ -188,6 +192,10 @@ interface EvaluationContextValue {
     }
   ) => Promise<void>;
   deleteTeam: (teamId: string) => Promise<void>;
+  nextTeamId: string;
+  teamIdGaps: string[];
+  canCompactTeamIds: boolean;
+  resequenceTeamIds: () => Promise<void>;
   reviewTeamRegistration: (teamId: string, decision: 'approved' | 'rejected') => Promise<void>;
   createQrRegistrationSession: () => Promise<{ token: string; expiresAtIso: string }>;
   cancelQrRegistrationSession: (token: string) => Promise<void>;
@@ -405,6 +413,33 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     () => isAdminAccount || isAdminCurrentlyOnline(publicConfig, presenceNowMs),
     [isAdminAccount, publicConfig, presenceNowMs]
   );
+
+  const nextTeamId = useMemo(
+    () => formatTeamId(getLowestAvailableTeamNumber(teams)),
+    [teams]
+  );
+
+  const teamIdGaps = useMemo(() => getMissingTeamIds(teams), [teams]);
+
+  const canCompactTeamIds = useMemo(() => {
+    if (!isAdminAccount || teamIdGaps.length === 0) return false;
+    const sorted = [...teams].sort((a, b) => compareTeamIds(a.id, b.id));
+    const shifted = sorted.filter((t, idx) => t.id !== formatTeamId(idx + 1));
+    if (shifted.length === 0) return false;
+    const shiftedIds = new Set(shifted.map((t) => t.id));
+    if (evaluations.some((ev) => shiftedIds.has(ev.teamId))) {
+      return false;
+    }
+    return shifted.every((t) => {
+      const hasCollege = Boolean((t.collegeName ?? '').trim());
+      const primary = t.memberContacts?.[0];
+      if (!hasCollege || !primary) return false;
+      return (
+        isValidStudentEmail(primary.email) &&
+        isValidStudentMobile(primary.mobile)
+      );
+    });
+  }, [isAdminAccount, teamIdGaps, teams, evaluations]);
 
   const verifyAdminOnlineFromServer = useCallback(async (): Promise<boolean> => {
     const pubRef = doc(db, 'eventConfig', 'public');
@@ -1636,17 +1671,19 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       const applicationType: ApplicationType = input.applicationType === 'on_spot' ? 'on_spot' : 'online';
 
       const counterRef = doc(db, 'counters', 'teamSeq');
-      let generatedId = 'AG-01';
+      let generatedId = formatTeamId(getLowestAvailableTeamNumber(teams));
 
       try {
         await runTransaction(db, async (tx) => {
-          const counterSnap = await tx.get(counterRef);
-          const nextNum = counterSnap.exists()
-            ? (counterSnap.data().nextNumber as number)
-            : 1;
-          generatedId = `AG-${String(nextNum).padStart(2, '0')}`;
+          // Read before any writes — always claim the lowest unused AG-XX slot atomically.
+          let candidate = getLowestAvailableTeamNumber(teams);
+          let candidateId = formatTeamId(candidate);
+          while ((await tx.get(doc(db, 'teams', candidateId))).exists()) {
+            candidate += 1;
+            candidateId = formatTeamId(candidate);
+          }
+          generatedId = candidateId;
 
-          // Read before any write — Firestore transactions reject reads after writes.
           let problemExists = false;
           if (cleanProblemCode) {
             const probSnap = await tx.get(doc(db, 'problemStatements', cleanProblemCode));
@@ -1661,8 +1698,15 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             judges
           );
 
+          const usedAfter = getUsedTeamNumbers(teams);
+          usedAfter.add(candidate);
+          let nextCounter = 1;
+          while (usedAfter.has(nextCounter)) {
+            nextCounter += 1;
+          }
+
           tx.set(counterRef, {
-            nextNumber: nextNum + 1,
+            nextNumber: nextCounter,
             updatedAt: serverTimestamp(),
           });
 
@@ -1913,10 +1957,18 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       const existingTeam = teams.find((t) => t.id === teamId);
       if (!existingTeam) return;
 
+      const remainingTeams = teams.filter((t) => t.id !== teamId);
+      const nextCounter = getLowestAvailableTeamNumber(remainingTeams);
+
       try {
         const batch = writeBatch(db);
         if (existingTeam.problemCode) {
+          const prob = problemStatements.find((p) => p.code === existingTeam.problemCode);
+          const remainingAssigned = (prob?.assignedTeamIds ?? []).filter((id) => id !== teamId);
           batch.update(doc(db, 'problemStatements', existingTeam.problemCode), {
+            ...(prob?.assignedTeamId === teamId
+              ? { assignedTeamId: remainingAssigned[0] ?? '' }
+              : {}),
             assignedTeamIds: arrayRemove(teamId),
             updatedAt: serverTimestamp(),
           });
@@ -1929,19 +1981,174 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           batch.delete(doc(db, 'evaluations', ev.id));
         }
 
+        batch.set(doc(db, 'counters', 'teamSeq'), {
+          nextNumber: nextCounter,
+          updatedAt: serverTimestamp(),
+        });
+
         await batch.commit();
         await writeAuditEntry(
           'manage_team',
           `Admin deleted ${teamId}`,
-          `${existingTeam.name} · deleted ${teamEvals.length} evaluation record(s) · freed ${existingTeam.problemCode || 'no chit'}`
+          `${existingTeam.name} · deleted ${teamEvals.length} evaluation record(s) · freed ${existingTeam.problemCode || 'no chit'} · next slot ${formatTeamId(nextCounter)}`
         );
-        showToast(`Team ${teamId} (${existingTeam.name}) deleted`, 'success');
+        showToast(
+          `Team ${teamId} (${existingTeam.name}) deleted — next free ID is ${formatTeamId(nextCounter)}`,
+          'success'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `teams/${teamId}`);
       }
     },
-    [teams, evaluations, showToast, writeAuditEntry]
+    [teams, problemStatements, evaluations, showToast, writeAuditEntry]
   );
+
+  const resequenceTeamIds = useCallback(async () => {
+    if (!isAdminAccount) return;
+    const sorted = [...teams].sort((a, b) => compareTeamIds(a.id, b.id));
+    const moves = sorted
+      .map((team, idx) => ({
+        team,
+        oldId: team.id,
+        newId: formatTeamId(idx + 1),
+      }))
+      .filter((m) => m.oldId !== m.newId);
+
+    if (moves.length === 0) {
+      showToast('Team IDs are already continuous in numerical order.', 'info');
+      return;
+    }
+
+    const movedOldIds = new Set(moves.map((m) => m.oldId));
+    if (evaluations.some((ev) => movedOldIds.has(ev.teamId))) {
+      showToast(
+        'Teams with existing judge marks keep their IDs so marks stay linked. Next registration will fill the missing slot.',
+        'warning'
+      );
+      return;
+    }
+
+    for (const m of moves) {
+      const primary = m.team.memberContacts?.[0];
+      if (
+        !(m.team.collegeName ?? '').trim() ||
+        !primary ||
+        !isValidStudentEmail(primary.email) ||
+        !isValidStudentMobile(primary.mobile)
+      ) {
+        showToast(
+          `Cannot auto-renumber ${m.oldId} because it is missing full college/primary contact details.`,
+          'warning'
+        );
+        return;
+      }
+    }
+
+    const idMap = new Map<string, string>(moves.map((m) => [m.oldId, m.newId]));
+
+    try {
+      for (const m of moves) {
+        const destSnap = await getDoc(doc(db, 'teams', m.newId));
+        if (destSnap.exists()) {
+          showToast(
+            `Target slot ${m.newId} already exists in Firestore; refresh and try again.`,
+            'warning'
+          );
+          return;
+        }
+
+        const cleanName = m.team.name.trim().slice(0, 100);
+        const cleanCollege = (m.team.collegeName ?? '').trim().slice(0, 160);
+        const cleanDepartment = (m.team.departmentName ?? '').trim().slice(0, 120);
+        const cleanContacts = sanitizeMemberContacts(m.team.memberContacts ?? []);
+        const cleanMembers = cleanContacts.map((c) => c.name).filter(Boolean).slice(0, 3);
+        const duplicateKey =
+          m.team.collegeDepartmentKey ??
+          collegeDepartmentKey(cleanCollege, cleanDepartment);
+        const applicationType: ApplicationType =
+          m.team.applicationType === 'on_spot' ? 'on_spot' : 'online';
+        const reviewStatus: TeamReviewStatus = m.team.reviewStatus ?? 'approved';
+
+        const moveBatch = writeBatch(db);
+        moveBatch.set(doc(db, 'teams', m.newId), {
+          id: m.newId,
+          name: cleanName,
+          collegeName: cleanCollege,
+          departmentName: cleanDepartment,
+          collegeDepartmentKey: duplicateKey,
+          applicationType,
+          reviewStatus,
+          members: cleanMembers,
+          memberContacts: cleanContacts,
+          registrationStatus: m.team.registrationStatus,
+          problemCode: m.team.problemCode || '',
+          shortlisted: Boolean(m.team.shortlisted),
+          assignedJudgeEmails: m.team.assignedJudgeEmails ?? [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        moveBatch.delete(doc(db, 'teams', m.oldId));
+
+        if (reviewStatus === 'approved') {
+          moveBatch.set(doc(db, 'publicTeams', m.newId), {
+            teamId: m.newId,
+            name: cleanName,
+            initials: getTeamInitials(cleanName),
+            registrationStatus: m.team.registrationStatus,
+            isPublic: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        moveBatch.delete(doc(db, 'publicTeams', m.oldId));
+        await moveBatch.commit();
+      }
+
+      const finalBatch = writeBatch(db);
+      for (const prob of problemStatements) {
+        const oldPrimary = prob.assignedTeamId;
+        const oldList = prob.assignedTeamIds ?? [];
+        const primaryChanged = Boolean(oldPrimary && idMap.has(oldPrimary));
+        const listChanged = oldList.some((id) => idMap.has(id));
+        if (primaryChanged || listChanged) {
+          const nextPrimary = oldPrimary ? (idMap.get(oldPrimary) ?? oldPrimary) : '';
+          const nextList = Array.from(
+            new Set(oldList.map((id) => idMap.get(id) ?? id))
+          );
+          finalBatch.update(doc(db, 'problemStatements', prob.code), {
+            assignedTeamId: nextPrimary,
+            assignedTeamIds: nextList,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (eventState.manualFinalOrder && eventState.manualFinalOrder.some((id) => idMap.has(id))) {
+        finalBatch.update(doc(db, 'eventState', 'current'), {
+          manualFinalOrder: eventState.manualFinalOrder.map((id) => idMap.get(id) ?? id),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const nextCounter = sorted.length + 1;
+      finalBatch.set(doc(db, 'counters', 'teamSeq'), {
+        nextNumber: nextCounter,
+        updatedAt: serverTimestamp(),
+      });
+      await finalBatch.commit();
+
+      await writeAuditEntry(
+        'manage_team',
+        `Admin renumbered ${moves.length} team ID(s) sequentially`,
+        moves.map((m) => `${m.oldId} -> ${m.newId}`).join(', ')
+      );
+      showToast(
+        `Team IDs compacted sequentially (AG-01 to ${formatTeamId(sorted.length)})`,
+        'success'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'teams');
+    }
+  }, [isAdminAccount, teams, evaluations, problemStatements, eventState, showToast, writeAuditEntry]);
 
   const createQrRegistrationSession = useCallback(async () => {
     const actorEmail = (auth.currentUser?.email ?? '').toLowerCase();
@@ -3391,6 +3598,10 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       updateTeamDetails,
       reviewTeamRegistration,
       deleteTeam,
+      nextTeamId,
+      teamIdGaps,
+      canCompactTeamIds,
+      resequenceTeamIds,
       createQrRegistrationSession,
       cancelQrRegistrationSession,
       importQrRegistrationSession,
@@ -3467,6 +3678,10 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       updateTeamDetails,
       reviewTeamRegistration,
       deleteTeam,
+      nextTeamId,
+      teamIdGaps,
+      canCompactTeamIds,
+      resequenceTeamIds,
       createQrRegistrationSession,
       cancelQrRegistrationSession,
       importQrRegistrationSession,

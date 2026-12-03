@@ -712,238 +712,144 @@ function buildGroupedR2CriterionPdfData(params: {
 
 export interface AllTeamsExportRow {
   team: Team;
-  r1Score: number | null;
-  r1Status: 'Selected' | 'Not Selected' | 'Pending';
-  r2Score: number | null;
-  finalScore: number | null;
-  finalRank: number | null;
+  problemTitle?: string;
+}
+
+function getReviewStatusLabel(status?: Team['reviewStatus']): string {
+  if (status === 'pending') return 'Review Needed';
+  if (status === 'rejected') return 'Rejected';
+  return 'Approved';
 }
 
 export function buildAllTeamsReportWorkbooks(params: {
   rows: AllTeamsExportRow[];
-  activeJudges: Judge[];
-  allJudges: Judge[];
-  evaluations: EvaluationRecord[];
-  eventState: EventState;
   filterNote?: string;
 }) {
-  const { rows, activeJudges, allJudges, evaluations, filterNote } = params;
-  const r1Judges = getExportJudges(activeJudges, allJudges, evaluations, 'round1');
-  const r2Judges = getExportJudges(activeJudges, allJudges, evaluations, 'round2');
+  const { rows, filterNote } = params;
 
   const masterHeader = [
+    '#',
     'Team ID',
     'Team Name',
     'Member Names',
     'Contact Details',
-    'Department',
     'College',
-    'Assigned Problem Code',
-    ...r1Judges.map((j) => `${judgeLabel(j)} R1 (/50)`),
-    'Round 1 Score (/50)',
-    'Round 1 Status',
-    ...r2Judges.map((j) => `${judgeLabel(j)} R2 (/50)`),
-    'Round 2 Score (/50)',
-    'Final Total Score (/100)',
-    'Final Rank',
-  ];
-
-  const masterBody = rows.map((row) => [
-    row.team.id,
-    row.team.name,
-    row.team.members.join(', ') || '—',
-    formatTeamContactsText(row.team),
-    row.team.departmentName || '—',
-    row.team.collegeName || '—',
-    row.team.problemCode || '—',
-    ...r1Judges.map((j) => r1JudgeTotalCell(evaluations, row.team.id, j)),
-    row.r1Score === null ? 'Pending' : formatScore(row.r1Score),
-    row.r1Status,
-    ...r2Judges.map((j) => r2JudgeTotalCell(evaluations, row.team.id, j)),
-    row.r2Score === null ? (row.team.shortlisted ? 'Pending' : 'NIL') : formatScore(row.r2Score),
-    row.finalScore === null ? 'Pending' : formatScore(row.finalScore),
-    row.finalRank ? formatOrdinalRank(row.finalRank) : '—',
-  ]);
-
-  const r1DetailHead = [
-    'Team ID',
-    'Team Name',
     'Department',
-    'College',
-    'Problem Code',
-    ...r1JudgeHeaders(r1Judges),
-    'Round 1 Official Avg (/50)',
-    'Round 1 Status',
+    'Application Type',
+    'Registration Status',
+    'Review Status',
+    'Assigned Chit',
   ];
-  const r1DetailBody = rows.map((row) => [
-    row.team.id,
-    row.team.name,
-    row.team.departmentName || '—',
-    row.team.collegeName || '—',
-    row.team.problemCode || '—',
-    ...r1Judges.flatMap((j) => r1JudgeCells(evaluations, row.team.id, j)),
-    row.r1Score === null ? 'Pending' : formatScore(row.r1Score),
-    row.r1Status,
-  ]);
 
-  const r2DetailHead = [
-    'Final Rank',
-    'Team ID',
-    'Team Name',
-    'Problem Code',
-    ...r2JudgeHeaders(r2Judges),
-    'Round 2 Official Avg (/50)',
-    'Final Total (/100)',
-  ];
-  const r2DetailBody = rows
-    .filter((r) => r.team.shortlisted)
-    .map((row) => [
-      row.finalRank ? formatOrdinalRank(row.finalRank) : '—',
+  const masterBody = rows.map((row, idx) => {
+    const chit = row.team.problemCode
+      ? row.problemTitle
+        ? `${row.team.problemCode} — ${row.problemTitle}`
+        : row.team.problemCode
+      : 'Unassigned';
+    return [
+      idx + 1,
       row.team.id,
       row.team.name,
-      row.team.problemCode || '—',
-      ...r2Judges.flatMap((j) => r2JudgeCells(evaluations, row.team.id, j)),
-      row.r2Score === null ? 'Pending' : formatScore(row.r2Score),
-      row.finalScore === null ? 'Pending' : formatScore(row.finalScore),
-    ]);
+      row.team.members.join(', ') || '—',
+      formatTeamContactsText(row.team),
+      row.team.collegeName || '—',
+      row.team.departmentName || '—',
+      row.team.applicationType === 'on_spot' ? 'On-Spot' : 'Online',
+      row.team.registrationStatus,
+      getReviewStatusLabel(row.team.reviewStatus),
+      chit,
+    ];
+  });
 
   const downloadExcel = () => {
     const wb = XLSX.utils.book_new();
-    addSheetFromRows(wb, 'All Teams Master', [masterHeader, ...masterBody]);
-    addSheetFromRows(wb, 'R1 Judge Criteria', [r1DetailHead, ...r1DetailBody]);
-    if (r2DetailBody.length > 0) {
-      addSheetFromRows(wb, 'R2 Judge Criteria', [r2DetailHead, ...r2DetailBody]);
-    }
-    saveWorkbookAsExcel(wb, 'agentops_all_teams_master.xlsx');
+    addSheetFromRows(wb, 'All Teams', [masterHeader, ...masterBody]);
+    saveWorkbookAsExcel(wb, 'agentops_all_teams_directory.xlsx');
   };
 
   const downloadPdf = () => {
     const subtitle = filterNote
-      ? `${rows.length} Teams · ${r1Judges.length} Active Judge(s) · ${filterNote}`
-      : `${rows.length} Registered Teams · ${r1Judges.length} Active Judge(s)`;
-    const { doc, startY } = createA4LandscapePdf('All Teams Master Report', subtitle);
+      ? `${rows.length} Teams · ${filterNote}`
+      : `${rows.length} Registered Teams`;
+    const { doc, startY } = createA4LandscapePdf('All Teams Directory', subtitle);
 
-    const shortlistedCount = rows.filter((r) => r.team.shortlisted).length;
-    const r1ScoredCount = rows.filter((r) => r.r1Score !== null).length;
+    const onSpotCount = rows.filter((r) => r.team.applicationType === 'on_spot').length;
+    const onlineCount = rows.length - onSpotCount;
+    const chitAssignedCount = rows.filter((r) => Boolean(r.team.problemCode)).length;
 
-    let y = drawPdfKpiStrip(
+    const y = drawPdfKpiStrip(
       doc,
       [
         { label: 'Teams Shown', value: `${rows.length}`, accent: 'indigo' },
-        { label: 'Active Judges', value: `${r1Judges.length} (${r1Judges.map(judgeLabel).join(', ')})`, accent: 'slate' },
-        { label: 'Round 1 Scored', value: `${r1ScoredCount} / ${rows.length}`, accent: 'green' },
-        { label: 'Shortlisted (R2)', value: `${shortlistedCount}`, accent: 'indigo' },
+        { label: 'Online', value: `${onlineCount}`, accent: 'slate' },
+        { label: 'On-Spot', value: `${onSpotCount}`, accent: 'indigo' },
+        { label: 'Chits Assigned', value: `${chitAssignedCount} / ${rows.length}`, accent: 'green' },
       ],
       startY
     );
 
-    const pdfSummaryHead = [
-      'Rank',
+    const pdfHead = [
+      '#',
       'Team ID',
       'Team Name',
-      'Member Names',
+      'Members',
       'Contact Details',
-      'Department',
       'College',
-      'Chit',
-      'R1 (/50)',
-      'R1 Status',
-      'R2 (/50)',
-      'Final (/100)',
+      'Department',
+      'Type',
+      'Reg. Status',
+      'Review',
+      'Assigned Chit',
     ];
-    const pdfSummaryBody = rows.map((row) => [
-      row.finalRank ? formatOrdinalRank(row.finalRank) : '—',
-      row.team.id,
-      row.team.name,
-      row.team.members.join(', ') || '—',
-      formatTeamContactsText(row.team, '\n'),
-      row.team.departmentName || '—',
-      row.team.collegeName || '—',
-      row.team.problemCode || '—',
-      row.r1Score === null ? 'Pending' : formatScore(row.r1Score),
-      row.r1Status,
-      row.r2Score === null ? (row.team.shortlisted ? 'Pending' : 'NIL') : formatScore(row.r2Score),
-      row.finalScore === null ? 'Pending' : formatScore(row.finalScore),
-    ]);
 
-    y = drawA4Table({
+    const pdfBody = rows.map((row, idx) => {
+      const chit = row.team.problemCode
+        ? row.problemTitle
+          ? `${row.team.problemCode}\n${row.problemTitle}`
+          : row.team.problemCode
+        : 'Unassigned';
+      return [
+        idx + 1,
+        row.team.id,
+        row.team.name,
+        row.team.members.join(', ') || '—',
+        formatTeamContactsText(row.team, '\n'),
+        row.team.collegeName || '—',
+        row.team.departmentName || '—',
+        row.team.applicationType === 'on_spot' ? 'On-Spot' : 'Online',
+        row.team.registrationStatus,
+        getReviewStatusLabel(row.team.reviewStatus),
+        chit,
+      ];
+    });
+
+    drawA4Table({
       doc,
-      title: '1. All Teams Roster & Final Standings',
-      sectionNote: 'Complete team directory with student contact details, progression status, and official averaged totals.',
-      head: pdfSummaryHead,
-      body: pdfSummaryBody,
+      title: '1. All Teams Directory',
+      sectionNote:
+        'Complete registered team cards with members, contact details, institution info, status, and assigned chit.',
+      head: pdfHead,
+      body: pdfBody,
       startY: y,
       fontSize: 7.2,
       columnStyles: {
-        0: { cellWidth: 32, halign: 'center', fontStyle: 'bold' },
+        0: { cellWidth: 24, halign: 'center' },
         1: { cellWidth: 40, fontStyle: 'bold' },
         2: { cellWidth: 82 },
         3: { cellWidth: 92 },
-        4: { cellWidth: 146 },
-        5: { cellWidth: 62 },
-        6: { cellWidth: 92 },
-        7: { cellWidth: 40, halign: 'center' },
-        8: { cellWidth: 42, halign: 'right' },
-        9: { cellWidth: 56, halign: 'center' },
-        10: { cellWidth: 42, halign: 'right' },
-        11: { cellWidth: 48, halign: 'right', fontStyle: 'bold' },
+        4: { cellWidth: 142 },
+        5: { cellWidth: 96 },
+        6: { cellWidth: 68 },
+        7: { cellWidth: 44, halign: 'center' },
+        8: { cellWidth: 54, halign: 'center' },
+        9: { cellWidth: 52, halign: 'center' },
+        10: { cellWidth: 86 },
       },
     });
 
-    if (rows.length > 0 && r1Judges.length > 0) {
-      const r1Grouped = buildGroupedR1CriterionPdfData({
-        items: rows.map((r) => ({
-          team: r.team,
-          officialScore: r.r1Score,
-          statusLabel: r.r1Status,
-        })),
-        judges: r1Judges,
-        evaluations,
-        includeStatusCol: true,
-      });
-
-      y = drawA4Table({
-        doc,
-        title: '2. Round 1 Criterion-Wise Judge Marks',
-        sectionNote: 'Grouped by team across active judges · NIL indicates judge did not submit.',
-        head: r1Grouped.head,
-        body: r1Grouped.body,
-        startY: y,
-        fontSize: 7.5,
-        columnStyles: r1Grouped.columnStyles,
-        groupedMeta: r1Grouped.meta,
-        startOnNewPage: true,
-      });
-    }
-
-    const r2Items = rows.filter((r) => r.team.shortlisted);
-    if (r2Items.length > 0 && r2Judges.length > 0) {
-      const r2Grouped = buildGroupedR2CriterionPdfData({
-        items: r2Items.map((r) => ({
-          rankLabel: r.finalRank ? formatOrdinalRank(r.finalRank) : '—',
-          team: r.team,
-          r2Score: r.r2Score,
-          finalScore: r.finalScore,
-        })),
-        judges: r2Judges,
-        evaluations,
-      });
-      drawA4Table({
-        doc,
-        title: '3. Round 2 Criterion-Wise Judge Marks (Shortlisted Finalists)',
-        sectionNote: 'Grouped by team across active judges · NIL indicates judge did not submit.',
-        head: r2Grouped.head,
-        body: r2Grouped.body,
-        startY: y,
-        fontSize: 7.4,
-        columnStyles: r2Grouped.columnStyles,
-        groupedMeta: r2Grouped.meta,
-        startOnNewPage: true,
-      });
-    }
-
-    finalizeA4PdfPages(doc, 'All Teams Master Report', subtitle);
-    savePdfDoc(doc, 'agentops_all_teams_master.pdf');
+    finalizeA4PdfPages(doc, 'All Teams Directory', subtitle);
+    savePdfDoc(doc, 'agentops_all_teams_directory.pdf');
   };
 
   return { downloadExcel, downloadPdf };

@@ -59,6 +59,49 @@ export function compareTeamIds(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+export function parseTeamNumber(teamId: string): number | null {
+  const match = /^AG-([0-9]+)$/i.exec(teamId.trim());
+  if (!match) return null;
+  const n = Number.parseInt(match[1], 10);
+  return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
+export function formatTeamId(num: number): string {
+  const safeNum = Math.max(1, Math.floor(num));
+  return `AG-${String(safeNum).padStart(2, '0')}`;
+}
+
+export function getUsedTeamNumbers(teams: Array<{ id: string }>): Set<number> {
+  const used = new Set<number>();
+  for (const t of teams) {
+    const n = parseTeamNumber(t.id);
+    if (n !== null) used.add(n);
+  }
+  return used;
+}
+
+export function getLowestAvailableTeamNumber(teams: Array<{ id: string }>): number {
+  const used = getUsedTeamNumbers(teams);
+  let candidate = 1;
+  while (used.has(candidate)) {
+    candidate += 1;
+  }
+  return candidate;
+}
+
+export function getMissingTeamIds(teams: Array<{ id: string }>): string[] {
+  const used = getUsedTeamNumbers(teams);
+  if (used.size === 0) return [];
+  const maxNum = Math.max(...Array.from(used));
+  const missing: string[] = [];
+  for (let n = 1; n < maxNum; n += 1) {
+    if (!used.has(n)) {
+      missing.push(formatTeamId(n));
+    }
+  }
+  return missing;
+}
+
 export function getTeamInitials(name: string): string {
   const words = name
     .trim()
