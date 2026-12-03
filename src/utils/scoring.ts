@@ -123,6 +123,18 @@ export function isPresenceLive(
   return nowMs - updatedMs <= PRESENCE_TTL_MS;
 }
 
+const JUDGE_ONLINE_TTL_MS = 120_000;
+
+export function isJudgeOnline(
+  presence: JudgePresence,
+  nowMs: number = Date.now()
+): boolean {
+  if (!presence.judgeEmail) return false;
+  const updatedMs = toEpochMs(presence.updatedAt);
+  if (updatedMs === null) return true;
+  return nowMs - updatedMs <= JUDGE_ONLINE_TTL_MS;
+}
+
 export interface TeamRound1Summary {
   expectedJudgeIds: JudgeId[];
   judgeRecords: EvaluationRecord[]; // All Round 1 records created for this team (1, 2, or 3)

@@ -244,11 +244,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isJudgeSeatActive(judgeId) {
-      let judgeDoc = get(/databases/$(database)/documents/judges/$(judgeId)).data;
+    function isJudgeDocActiveForUser(judgeDoc) {
       return judgeDoc.email == userEmail()
         && (!('uid' in judgeDoc) || judgeDoc.uid == '' || judgeDoc.uid == request.auth.uid)
         && judgeDoc.active == true;
+    }
+
+    function isJudgeSeatActive(judgeId) {
+      return exists(/databases/$(database)/documents/judges/$(judgeId))
+        && isJudgeDocActiveForUser(get(/databases/$(database)/documents/judges/$(judgeId)).data);
+    }
+
+    function isAnyActiveJudge() {
+      return isJudgeSeatActive('j1') || isJudgeSeatActive('j2') || isJudgeSeatActive('j3');
     }
 
     function isValidRound1ScoresMap(scores) {
@@ -311,9 +319,10 @@ service cloud.firestore {
       let stateDoc = get(/databases/$(database)/documents/eventState/current).data;
       let teamDoc = get(/databases/$(database)/documents/teams/$(data.teamId)).data;
       return data.judgeEmail == userEmail()
-        && judgeDoc.email == userEmail()
-        && (!('uid' in judgeDoc) || judgeDoc.uid == '' || judgeDoc.uid == request.auth.uid)
-        && judgeDoc.active == true
+        && exists(/databases/$(database)/documents/judges/$(data.judgeId))
+        && exists(/databases/$(database)/documents/eventState/current)
+        && exists(/databases/$(database)/documents/teams/$(data.teamId))
+        && isJudgeDocActiveForUser(judgeDoc)
         && teamDoc.registrationStatus != 'Withdrawn'
         && (
           (data.round == 'round1'
@@ -323,7 +332,7 @@ service cloud.firestore {
             && (stateDoc.round2Status == 'in_progress'
               || (stateDoc.shortlistConfirmed == true && stateDoc.round2Status != 'completed'))
             && teamDoc.shortlisted == true
-            && userEmail() in stateDoc.activeJudgeEmails
+            && (userEmail() in stateDoc.activeJudgeEmails || isJudgeDocActiveForUser(judgeDoc))
             && (stateDoc.round2ScoringMode == 'normal_two_judge' || stateDoc.round2ExceptionJudgeId == data.judgeId))
         );
     }
@@ -376,7 +385,8 @@ service cloud.firestore {
     }
 
     match /eventState/{stateId} {
-      allow get: if isValidId(stateId) && stateId == 'current' && (isAdmin() || (resource != null && isJudgeUser() && userEmail() in existing().activeJudgeEmails));
+      allow get: if isValidId(stateId) && stateId == 'current'
+        && (isAdmin() || (resource != null && isJudgeUser() && (userEmail() in existing().activeJudgeEmails || isAnyActiveJudge())));
       allow list: if false;
       allow create: if isValidId(stateId) && stateId == 'current' && isAdmin() && isValidEventState(incoming()) && incoming().updatedAt == request.time;
       allow update: if isValidId(stateId) && stateId == 'current' && isAdmin() && isValidEventState(incoming()) && incoming().updatedAt == request.time;
@@ -449,7 +459,7 @@ service cloud.firestore {
         && incoming().judgeEmail == existing().judgeEmail
         && incoming().updatedAt == request.time
         && (isAdmin() || (isJudgeUser() && incoming().judgeEmail == userEmail() && isJudgeSeatActive(judgeId)));
-      allow delete: if isValidId(judgeId) && isAdmin();
+      allow delete: if isValidId(judgeId) && (isAdmin() || (resource != null && isJudgeUser() && existing().judgeEmail == userEmail()));
     }
 
     match /partitions/{partitionId} {

@@ -480,6 +480,14 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       .map((j) => j.email.trim().toLowerCase())
       .slice(0, 3);
 
+    const stateData = stateSnap.exists() ? (stateSnap.data() as Partial<EventState>) : null;
+    const currentEmails = Array.isArray(stateData?.activeJudgeEmails)
+      ? stateData.activeJudgeEmails.map((e) => String(e).toLowerCase())
+      : [];
+    const activeEmailsChanged =
+      currentEmails.length !== activeJudgeEmails.length ||
+      activeJudgeEmails.some((e) => !currentEmails.includes(e));
+
     if (!stateSnap.exists()) {
       batch.set(stateRef, {
         ...DEFAULT_EVENT_STATE,
@@ -487,7 +495,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         updatedAt: serverTimestamp(),
       });
       hasWrites = true;
-    } else if (judge3NewlyBootstrapped) {
+    } else if (judge3NewlyBootstrapped || activeEmailsChanged) {
       batch.update(stateRef, {
         activeJudgeEmails,
         updatedAt: serverTimestamp(),
@@ -755,16 +763,22 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     return () => unsub();
   }, [bootstrapAdminDatabase, intendedLoginRole, verifyAdminOnlineFromServer]);
 
+  const firebaseUid = firebaseUser?.uid ?? '';
+  const firebaseEmail = firebaseUser?.email?.toLowerCase() ?? '';
+  const matchedJudgeKey = matchedJudge
+    ? `${matchedJudge.id}:${matchedJudge.email.toLowerCase()}:${matchedJudge.active ? '1' : '0'}`
+    : '';
+
   // Authenticated Firestore listeners
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.email) {
+    if (!firebaseUid || !firebaseEmail) {
       return;
     }
-    if (!isAdminAccount && (!matchedJudge || !matchedJudge.active)) {
+    if (!isAdminAccount && !matchedJudgeKey) {
       return;
     }
 
-    const emailLower = firebaseUser.email.toLowerCase();
+    const emailLower = firebaseEmail;
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
@@ -875,7 +889,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           (err) => handleFirestoreError(err, OperationType.LIST, 'admins')
         )
       );
-    } else if (matchedJudge) {
+    } else if (matchedJudgeKey) {
       unsubs.push(
         onSnapshot(
           query(
@@ -915,7 +929,22 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             if (list.length > 0) {
               setJudges(list);
               const liveSelf = list[0];
-              setMatchedJudge(liveSelf);
+              setMatchedJudge((prev) => {
+                if (
+                  prev &&
+                  prev.id === liveSelf.id &&
+                  prev.name === liveSelf.name &&
+                  prev.shortName === liveSelf.shortName &&
+                  prev.role === liveSelf.role &&
+                  prev.username === liveSelf.username &&
+                  prev.email === liveSelf.email &&
+                  prev.uid === liveSelf.uid &&
+                  prev.active === liveSelf.active
+                ) {
+                  return prev;
+                }
+                return liveSelf;
+              });
               if (!liveSelf.active) {
                 setLoginError(
                   'Your Judge slot was turned off by the Event Admin in Settings.'
@@ -997,7 +1026,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     return () => {
       for (const u of unsubs) u();
     };
-  }, [firebaseUser, isAdminAccount, matchedJudge]);
+  }, [firebaseUid, firebaseEmail, isAdminAccount, matchedJudgeKey]);
 
   // Keep selectedTeamId & selectedAgentXecTeamId valid as teams load
   useEffect(() => {
@@ -1193,10 +1222,55 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     [matchedJudge, eventState.activeJudgeEmails]
   );
 
+  // Keep signed-in Judge online heartbeat visible on Overview/workspace views
+  useEffect(() => {
+    if (
+      !firebaseUid ||
+      isAdminAccount ||
+      !matchedJudge ||
+      !matchedJudge.active ||
+      !dataReady ||
+      activeView === 'evaluate-r1' ||
+      activeView === 'agentxec'
+    ) {
+      return;
+    }
+
+    void setActiveEvaluationPresence(null, '');
+    const heartbeat = window.setInterval(() => {
+      void setActiveEvaluationPresence(null, '');
+    }, 30_000);
+
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void setActiveEvaluationPresence(null, '');
+      }
+    };
+    window.addEventListener('focus', handleVisible);
+    document.addEventListener('visibilitychange', handleVisible);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      window.removeEventListener('focus', handleVisible);
+      document.removeEventListener('visibilitychange', handleVisible);
+    };
+  }, [
+    firebaseUid,
+    isAdminAccount,
+    matchedJudge,
+    dataReady,
+    activeView,
+    setActiveEvaluationPresence,
+  ]);
+
   const signOutAccount = useCallback(async () => {
     const user = auth.currentUser;
     if (matchedJudge && user?.email) {
-      await setActiveEvaluationPresence(null, '');
+      try {
+        await deleteDoc(doc(db, 'judgePresence', matchedJudge.id));
+      } catch {
+        await setActiveEvaluationPresence(null, '');
+      }
     }
     if (isAdminAccount && user?.email) {
       try {
@@ -1282,27 +1356,66 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       nextTeams?: Team[],
       nextProblems?: ProblemStatement[]
     ) => {
-      const batch = writeBatch(db);
       const activeEmails = nextJudges
         .filter((j) => j.active && j.email.trim().length > 0)
         .map((j) => j.email.trim().toLowerCase())
         .slice(0, 3);
 
+      // Update eventState/current first so round lifecycle & activeJudgeEmails are never blocked by legacy team/problem/eval docs
+      await setDoc(
+        doc(db, 'eventState', 'current'),
+        {
+          round1Status: nextState.round1Status,
+          round2Status: nextState.round2Status,
+          finalResultsPublished: nextState.finalResultsPublished,
+          shortlistConfirmed: nextState.shortlistConfirmed,
+          round2ScoringMode: nextState.round2ScoringMode,
+          round2ExceptionJudgeId: nextState.round2ExceptionJudgeId || '',
+          activeJudgeEmails: activeEmails,
+          manualFinalOrder: nextState.manualFinalOrder ?? [],
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      const pendingUpdates: Array<{
+        ref: ReturnType<typeof doc>;
+        data: Record<string, unknown>;
+      }> = [];
+
       const teamList = nextTeams ?? teams;
       for (const team of teamList) {
         const allowed = computeTeamAllowedJudgeEmails(team, nextJudges);
-        batch.update(doc(db, 'teams', team.id), {
-          assignedJudgeEmails: allowed,
-          updatedAt: serverTimestamp(),
-        });
+        const current = team.assignedJudgeEmails ?? [];
+        const differs =
+          current.length !== allowed.length ||
+          allowed.some((email) => !current.includes(email));
+        if (differs) {
+          pendingUpdates.push({
+            ref: doc(db, 'teams', team.id),
+            data: {
+              assignedJudgeEmails: allowed,
+              updatedAt: serverTimestamp(),
+            },
+          });
+        }
       }
 
       const probList = nextProblems ?? problemStatements;
       for (const prob of probList) {
-        batch.update(doc(db, 'problemStatements', prob.code), {
-          allowedJudgeEmails: activeEmails,
-          updatedAt: serverTimestamp(),
-        });
+        const current = prob.allowedJudgeEmails ?? [];
+        const differs =
+          current.length !== activeEmails.length ||
+          activeEmails.some((email) => !current.includes(email));
+        if (differs) {
+          pendingUpdates.push({
+            ref: doc(db, 'problemStatements', prob.code),
+            data: {
+              allowedJudgeEmails: activeEmails,
+              updatedAt: serverTimestamp(),
+            },
+          });
+        }
       }
 
       for (const ev of evaluations) {
@@ -1311,27 +1424,45 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             new Set([...activeEmails, ev.judgeEmail.toLowerCase()])
           ).slice(0, 3);
           const judgeObj = nextJudges.find((j) => j.id === ev.judgeId);
-          batch.update(doc(db, 'evaluations', ev.id), {
-            viewerJudgeEmails,
-            judgeShortName: judgeObj?.shortName || ev.judgeShortName || ev.judgeId.toUpperCase(),
-            updatedAt: serverTimestamp(),
-          });
+          const nextShortName =
+            judgeObj?.shortName || ev.judgeShortName || ev.judgeId.toUpperCase();
+          const current = ev.viewerJudgeEmails ?? [];
+          const differs =
+            current.length !== viewerJudgeEmails.length ||
+            viewerJudgeEmails.some((email) => !current.includes(email)) ||
+            ev.judgeShortName !== nextShortName;
+          if (differs) {
+            pendingUpdates.push({
+              ref: doc(db, 'evaluations', ev.id),
+              data: {
+                viewerJudgeEmails,
+                judgeShortName: nextShortName,
+                updatedAt: serverTimestamp(),
+              },
+            });
+          }
         }
       }
 
-      batch.update(doc(db, 'eventState', 'current'), {
-        round1Status: nextState.round1Status,
-        round2Status: nextState.round2Status,
-        finalResultsPublished: nextState.finalResultsPublished,
-        shortlistConfirmed: nextState.shortlistConfirmed,
-        round2ScoringMode: nextState.round2ScoringMode,
-        round2ExceptionJudgeId: nextState.round2ExceptionJudgeId,
-        activeJudgeEmails: activeEmails,
-        manualFinalOrder: nextState.manualFinalOrder ?? [],
-        updatedAt: serverTimestamp(),
-      });
-
-      await batch.commit();
+      const CHUNK_SIZE = 350;
+      for (let i = 0; i < pendingUpdates.length; i += CHUNK_SIZE) {
+        const chunk = pendingUpdates.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(item.ref, item.data);
+        }
+        try {
+          await batch.commit();
+        } catch (chunkErr) {
+          console.warn(
+            'Batch permission sync hit a legacy record; applying per-document fallback:',
+            chunkErr
+          );
+          await Promise.allSettled(
+            chunk.map((item) => updateDoc(item.ref, item.data))
+          );
+        }
+      }
     },
     [teams, problemStatements, evaluations]
   );
@@ -2180,6 +2311,9 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           round1EndsAtIso: endsAt,
           activeRoundCountdownEndsAtIso: endsAt,
           activeCountdownLabel: 'Round 1 · THINK-2-FLOW',
+          adminSessionActive: true,
+          adminLastHeartbeatAtIso: new Date().toISOString(),
+          adminSessionId: adminSessionIdRef.current,
           updatedAt: serverTimestamp(),
         });
         await writeAuditEntry(
@@ -2432,6 +2566,9 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
           round2EndsAtIso: endsAt,
           activeRoundCountdownEndsAtIso: endsAt,
           activeCountdownLabel: 'Round 2 · AGENTXEC',
+          adminSessionActive: true,
+          adminLastHeartbeatAtIso: new Date().toISOString(),
+          adminSessionId: adminSessionIdRef.current,
           updatedAt: serverTimestamp(),
         });
         await writeAuditEntry(

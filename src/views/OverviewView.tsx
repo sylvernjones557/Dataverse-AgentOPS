@@ -26,6 +26,7 @@ import {
   getJudgeDisplayShortName,
   getTeamRound1Summary,
   getTeamRound2Summary,
+  isJudgeOnline,
   isPresenceLive,
   validateRound1Completion,
   validateRound2Completion,
@@ -250,6 +251,8 @@ export function OverviewView() {
         )
       ).length;
       const liveItem = livePresences.find((p) => p.judgeId === judge.id);
+      const anyPresence = judgePresence.find((p) => p.judgeId === judge.id);
+      const isOnline = anyPresence ? isJudgeOnline(anyPresence, currentMs) : false;
       const isColliding = liveItem?.activeTeamId
         ? liveCollisions.some((c) => c.teamId === liveItem.activeTeamId)
         : false;
@@ -261,6 +264,7 @@ export function OverviewView() {
         title: judge.name,
         subtitle: `${doneCount} submitted${draftCount > 0 ? `, ${draftCount} draft` : ''} · ${pendingCount} untouched`,
         liveTeamId: liveItem?.activeTeamId ?? null,
+        isOnline,
         isColliding,
         pct,
       };
@@ -496,7 +500,9 @@ export function OverviewView() {
                 : totalTeams}
             </p>
             <p className="hidden sm:block text-[13px] text-text-secondary">
-              {activeJudges.length} active {activeJudges.length === 1 ? 'judge' : 'judges'}
+              {isAdmin
+                ? `${activeJudges.length} active ${activeJudges.length === 1 ? 'judge' : 'judges'}`
+                : `${matchedJudge?.name || 'Judge Portal'} · Active Seat`}
             </p>
           </article>
 
@@ -630,7 +636,11 @@ export function OverviewView() {
 
               {judgeOverviewRoster.length === 0 ? (
                 <div className="apple-card rounded-[18px] p-8 text-center text-[14px] text-text-secondary">
-                  No teams match your current filter.
+                  {activeTeams.length === 0
+                    ? 'No eligible teams are assigned to your judge login yet. Ask the Event Admin to confirm approved teams in Teams & Chits.'
+                    : judgeOverviewActivePhase === 'r2_open' && shortlistedTeams === 0
+                    ? 'No shortlisted finalists are available for Round 2 yet.'
+                    : 'No teams match your current filter.'}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -1424,7 +1434,7 @@ export function OverviewView() {
                         <p className="text-[14px] font-medium text-on-surface">
                           {item.title}
                         </p>
-                        {item.liveTeamId && (
+                        {item.liveTeamId ? (
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold border ${
                               item.isColliding
@@ -1436,6 +1446,15 @@ export function OverviewView() {
                             {item.isColliding
                               ? `Collision on ${item.liveTeamId}`
                               : `Live: ${item.liveTeamId}`}
+                          </span>
+                        ) : item.isOnline ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold border border-success/35 bg-success/10 text-success">
+                            <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+                            Online
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10.5px] font-medium border border-white/[0.1] bg-white/[0.04] text-text-secondary">
+                            Offline
                           </span>
                         )}
                       </div>
