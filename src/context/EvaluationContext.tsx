@@ -177,7 +177,11 @@ interface EvaluationContextValue {
     memberContacts: TeamMemberContact[];
     registrationStatus: RegistrationStatus;
     problemCode?: string;
-  }, options?: { silent?: boolean }) => Promise<string>;
+  }, options?: {
+    silent?: boolean;
+    reservedNumbers?: Set<number>;
+    existingKeys?: Set<string>;
+  }) => Promise<string>;
   updateTeamDetails: (
     teamId: string,
     updates: {
@@ -254,6 +258,7 @@ interface EvaluationContextValue {
   saveManualFinalOrder: (orderedTeamIds: string[]) => Promise<void>;
   publishFinalResults: (overrideOrderIds?: string[]) => Promise<void>;
   seedSampleEventData: () => Promise<void>;
+  importCsvEventTeams: (options?: { replacePlaceholderSamples?: boolean }) => Promise<number>;
 
   // Judge evaluation actions
   saveRound1Draft: (
@@ -1624,7 +1629,13 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       memberContacts: TeamMemberContact[];
       registrationStatus: RegistrationStatus;
       problemCode?: string;
-    }, options?: { silent?: boolean }): Promise<string> => {
+      },
+      options?: {
+        silent?: boolean;
+        reservedNumbers?: Set<number>;
+        existingKeys?: Set<string>;
+      }
+    ): Promise<string> => {
       const cleanName = input.name.trim().slice(0, 100);
       const cleanCollege = input.collegeName.trim().slice(0, 160);
       const cleanDepartment = input.departmentName.trim().slice(0, 120);
@@ -1664,24 +1675,36 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
         }
       }
       const duplicateKey = collegeDepartmentKey(cleanCollege, cleanDepartment);
-      const isDuplicateCollegeDepartment = teams.some(
-        (team) => team.collegeDepartmentKey === duplicateKey
-      );
+      const isDuplicateCollegeDepartment = options?.existingKeys
+        ? options.existingKeys.has(duplicateKey)
+        : teams.some((team) => team.collegeDepartmentKey === duplicateKey);
       const reviewStatus: TeamReviewStatus = isDuplicateCollegeDepartment ? 'pending' : 'approved';
       const applicationType: ApplicationType = input.applicationType === 'on_spot' ? 'on_spot' : 'online';
 
       const counterRef = doc(db, 'counters', 'teamSeq');
-      let generatedId = formatTeamId(getLowestAvailableTeamNumber(teams));
+      const initialUsed = options?.reservedNumbers
+        ? options.reservedNumbers
+        : getUsedTeamNumbers(teams);
+      let firstAvailable = 1;
+      while (initialUsed.has(firstAvailable)) {
+        firstAvailable += 1;
+      }
+      let claimedCandidate = firstAvailable;
+      let generatedId = formatTeamId(firstAvailable);
 
       try {
         await runTransaction(db, async (tx) => {
           // Read before any writes — always claim the lowest unused AG-XX slot atomically.
-          let candidate = getLowestAvailableTeamNumber(teams);
+          let candidate = firstAvailable;
           let candidateId = formatTeamId(candidate);
-          while ((await tx.get(doc(db, 'teams', candidateId))).exists()) {
+          while (
+            (options?.reservedNumbers?.has(candidate) ?? false) ||
+            (await tx.get(doc(db, 'teams', candidateId))).exists()
+          ) {
             candidate += 1;
             candidateId = formatTeamId(candidate);
           }
+          claimedCandidate = candidate;
           generatedId = candidateId;
 
           let problemExists = false;
@@ -1698,7 +1721,9 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             judges
           );
 
-          const usedAfter = getUsedTeamNumbers(teams);
+          const usedAfter = options?.reservedNumbers
+            ? new Set(options.reservedNumbers)
+            : getUsedTeamNumbers(teams);
           usedAfter.add(candidate);
           let nextCounter = 1;
           while (usedAfter.has(nextCounter)) {
@@ -1747,6 +1772,9 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
             });
           }
         });
+
+        options?.reservedNumbers?.add(claimedCandidate);
+        options?.existingKeys?.add(duplicateKey);
 
         await writeAuditEntry(
           'manage_team',
@@ -3532,26 +3560,80 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
     [evaluations, upsertEvaluation, writeAuditEntry]
   );
 
+  const importCsvEventTeams = useCallback(
+    async (options?: { replacePlaceholderSamples?: boolean }): Promise<number> => {
+      if (!isAdminAccount) {
+        throw new Error('Only an authorized admin can register CSV event teams.');
+      }
+      const placeholderTeams = options?.replacePlaceholderSamples
+        ? teams.filter((team) =>
+            (team.memberContacts?.[0]?.email ?? '').trim().toLowerCase().endsWith('@example.com')
+          )
+        : [];
+      for (const placeholder of placeholderTeams) {
+        await deleteTeam(placeholder.id);
+      }
+
+      const placeholderIds = new Set(placeholderTeams.map((t) => t.id));
+      const remainingTeams = teams.filter((t) => !placeholderIds.has(t.id));
+      const existingEmails = new Set(
+        remainingTeams
+          .map((t) => (t.memberContacts?.[0]?.email ?? '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const reservedNumbers = getUsedTeamNumbers(remainingTeams);
+      const existingKeys = new Set(
+        remainingTeams.map((t) => t.collegeDepartmentKey).filter((k): k is string => Boolean(k))
+      );
+
+      let addedCount = 0;
+      for (const t of SAMPLE_TEAMS) {
+        const primaryEmail = (t.memberContacts?.[0]?.email ?? '').trim().toLowerCase();
+        if (primaryEmail && existingEmails.has(primaryEmail)) {
+          continue;
+        }
+        await registerTeam(
+          {
+            name: t.name,
+            collegeName: t.collegeName,
+            departmentName: t.departmentName,
+            applicationType: t.applicationType,
+            members: t.members,
+            memberContacts: t.memberContacts,
+            registrationStatus: 'Registered',
+            problemCode: '',
+          },
+          { silent: true, reservedNumbers, existingKeys }
+        );
+        addedCount += 1;
+        if (primaryEmail) {
+          existingEmails.add(primaryEmail);
+        }
+      }
+
+      if (addedCount > 0) {
+        showToast(
+          `Registered ${addedCount} CSV team(s) with default details (Madras Christian College excluded)`,
+          'success'
+        );
+      } else {
+        showToast('All 8 CSV event teams are already registered', 'info');
+      }
+      return addedCount;
+    },
+    [deleteTeam, isAdminAccount, registerTeam, showToast, teams]
+  );
+
   const seedSampleEventData = useCallback(async () => {
     for (const p of SAMPLE_PROBLEMS) {
       await createProblemStatement(p);
     }
-    for (const t of SAMPLE_TEAMS) {
-      await registerTeam(
-        {
-          name: t.name,
-          collegeName: t.collegeName,
-          departmentName: t.departmentName,
-          applicationType: t.applicationType,
-          members: t.members,
-          memberContacts: t.memberContacts,
-          registrationStatus: 'Registered',
-        },
-        { silent: true }
-      );
-    }
-    showToast('Loaded sample teams and problem statements', 'success');
-  }, [createProblemStatement, registerTeam, showToast]);
+    const addedCount = await importCsvEventTeams({ replacePlaceholderSamples: false });
+    showToast(
+      `Loaded ${addedCount} CSV team(s) and sample problem statements`,
+      'success'
+    );
+  }, [createProblemStatement, importCsvEventTeams, showToast]);
 
   const value = useMemo<EvaluationContextValue>(
     () => ({
@@ -3632,6 +3714,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       submitRound2Evaluation,
       reopenOwnRound2Evaluation,
       seedSampleEventData,
+      importCsvEventTeams,
       toast,
       dismissToast,
       showToast,
@@ -3706,6 +3789,7 @@ export function EvaluationProvider({ children }: { children: React.ReactNode }) 
       saveManualFinalOrder,
       publishFinalResults,
       seedSampleEventData,
+      importCsvEventTeams,
       saveRound1Draft,
       submitRound1Evaluation,
       reopenOwnRound1Evaluation,

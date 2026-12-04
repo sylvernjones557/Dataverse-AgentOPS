@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEvaluation } from '../context/EvaluationContext';
+import { SAMPLE_TEAMS } from '../data/defaults';
 import {
   ApplicationType,
   ProblemStatement,
@@ -74,6 +75,7 @@ export function TeamsView() {
     cancelQrRegistrationSession,
     importQrRegistrationSession,
     discardQrRegistrationSession,
+    importCsvEventTeams,
     showToast,
   } = useEvaluation();
 
@@ -169,6 +171,39 @@ export function TeamsView() {
   const [problemCodeInput, setProblemCodeInput] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
   const [overviewTeam, setOverviewTeam] = useState<Team | null>(null);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [csvBannerDismissed, setCsvBannerDismissed] = useState(false);
+
+  const missingCsvCount = useMemo(() => {
+    const existingEmails = new Set(
+      teams
+        .map((t) => (t.memberContacts?.[0]?.email ?? '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return SAMPLE_TEAMS.filter((t) => {
+      const email = (t.memberContacts?.[0]?.email ?? '').trim().toLowerCase();
+      return !email || !existingEmails.has(email);
+    }).length;
+  }, [teams]);
+
+  const placeholderSampleCount = useMemo(
+    () =>
+      teams.filter((t) =>
+        (t.memberContacts?.[0]?.email ?? '').trim().toLowerCase().endsWith('@example.com')
+      ).length,
+    [teams]
+  );
+
+  const handleImportCsvTeams = async (replacePlaceholderSamples: boolean) => {
+    setImportingCsv(true);
+    try {
+      await importCsvEventTeams({ replacePlaceholderSamples });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to register CSV teams', 'warning');
+    } finally {
+      setImportingCsv(false);
+    }
+  };
 
   const isDuplicateDepartmentInput = Boolean(
     collegeNameInput.trim() &&
@@ -822,6 +857,58 @@ export function TeamsView() {
                   </div>
                 </div>
               ))}
+            </div>
+          </section>
+        )}
+
+        {/* One-Click CSV Team Registration Banner */}
+        {isAdmin && missingCsvCount > 0 && !csvBannerDismissed && (
+          <section
+            aria-label="CSV team registration"
+            className="apple-card rounded-[16px] p-4 border-success/35 bg-success/5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="min-w-0 flex flex-col gap-0.5">
+              <p className="text-[13.5px] font-semibold text-on-surface">
+                {missingCsvCount} CSV Event Team{missingCsvCount === 1 ? '' : 's'} Ready to Register
+              </p>
+              <p className="text-[12px] text-text-secondary">
+                Extracted from dataverse CSV (Madras Christian College removed) · Defaults: Online · Registered · Unassigned Chit
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={importingCsv}
+                onClick={() => void handleImportCsvTeams(false)}
+                className="apple-btn-primary inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-[10px] text-[12.5px] font-semibold whitespace-nowrap disabled:opacity-50"
+              >
+                {importingCsv ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {importingCsv ? 'Registering...' : `Register ${missingCsvCount} CSV Team${missingCsvCount === 1 ? '' : 's'}`}
+                </span>
+              </button>
+              {placeholderSampleCount > 0 && (
+                <button
+                  type="button"
+                  disabled={importingCsv}
+                  onClick={() => void handleImportCsvTeams(true)}
+                  className="apple-btn-secondary inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-[10px] text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50"
+                >
+                  <span>Replace {placeholderSampleCount} Placeholder Sample(s) &amp; Register</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={importingCsv}
+                onClick={() => setCsvBannerDismissed(true)}
+                className="min-h-9 px-2.5 rounded-[10px] border border-white/[0.1] text-[12px] text-text-secondary hover:text-on-surface"
+              >
+                Dismiss
+              </button>
             </div>
           </section>
         )}

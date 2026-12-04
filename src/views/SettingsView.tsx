@@ -199,7 +199,7 @@ export function SettingsView() {
             className="apple-btn-secondary inline-flex items-center gap-2 min-h-10 px-4 rounded-[11px] text-[13px] font-medium whitespace-nowrap disabled:opacity-50"
           >
             <Database className="w-4 h-4 text-[#0A84FF]" />
-            <span>{seeding ? 'Loading Sample...' : 'Load Sample Teams & Problems'}</span>
+            <span>{seeding ? 'Loading CSV Teams...' : 'Load CSV Event Teams & Problems'}</span>
           </button>
         )}
       </section>
